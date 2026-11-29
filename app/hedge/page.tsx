@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Card, PageHeader, SectionTitle } from "@/components/ui";
 import { Donut, type DonutSlice } from "@/components/charts";
-import { HedgeCountToggle, HighWaterForm, LogNote, RefreshQuotes, RunRoutineNow, VixFuturesForm } from "@/components/HedgeControls";
+import { CopyText, HedgeCountToggle, HighWaterForm, LogNote, RefreshQuotes, RunRoutineNow, VixFuturesForm } from "@/components/HedgeControls";
 import { ShowAmounts } from "@/components/privacy";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { DataRefresh, FeedBadge } from "@/components/DataRefresh";
@@ -27,6 +27,7 @@ import { readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
 import { hedgeLogLine, hedgeNeeds, hedgeReading } from "@/lib/hedge-reading";
 import { hedgeDailyStatus } from "@/lib/hedge-daily";
 import { exampleHedgeLog } from "@/lib/example-hedge";
+import { hedgeBrief, type BriefVerb } from "@/lib/hedge-brief";
 import { fmtMoney } from "@/lib/calc";
 import {
   BOOK_CAP,
@@ -64,6 +65,14 @@ function stamp(iso: string): string {
   if (!Number.isFinite(d.getTime())) return iso;
   return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
 }
+
+const BRIEF_TONE: Record<BriefVerb, string> = {
+  SELL: "text-emerald-300",
+  ROLL: "text-sky-300",
+  EXPIRE: "text-muted",
+  HOLD: "text-muted",
+  BUY: "text-amber-300",
+};
 
 const LADDER_TONE: Record<LadderTone, string> = {
   sell: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
@@ -205,7 +214,10 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   const log = example ? exampleHedgeLog(hedgeLogLine(reading, id)) : readHedgeLog(id).slice(0, 60);
   const daily = example ? null : hedgeDailyStatus();
   // What is left for a person, from the live reading (a simulated setting is a preview, not a to-do list).
-  const needs = sim ? [] : hedgeNeeds(reading, log.find((l) => line != null && l.date < line.date)?.setting ?? null);
+  const previousSetting = log.find((l) => line != null && l.date < line.date)?.setting ?? null;
+  const needs = sim ? [] : hedgeNeeds(reading, previousSetting);
+  // The same reading as a short order list, in the shape the playbook's author sends each day.
+  const brief = sim ? null : hedgeBrief(reading, previousSetting);
   const buyNow = plan != null && budget != null && budget.room > 0 && !jumped && plan.lines.some((l) => l.quote != null && l.quote.ok && l.quote.contracts >= 1);
 
   const exposureParts: (DonutSlice & { note?: string })[] = [
@@ -359,6 +371,35 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
 
         {tab === "brief" && (
           <>
+        {/* ---- Today's brief ---- */}
+        {brief && (
+          <Card className="mt-3 px-4 py-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wide text-muted">Today&apos;s brief</div>
+                <div className="text-sm font-semibold">{brief.title}</div>
+              </div>
+              <CopyText text={brief.text} label="Copy brief" />
+            </div>
+            <p className="mt-2 text-[12px] leading-relaxed">{brief.dial}</p>
+            <div className="mt-2 text-[12px] font-semibold">Orders</div>
+            <ul className="mt-1 space-y-1.5 text-[12px] leading-relaxed">
+              {brief.orders.map((o) => (
+                <li key={`${o.verb} ${o.text}`} className="flex gap-2">
+                  <span className={`mt-px w-[52px] shrink-0 text-[11px] font-bold ${BRIEF_TONE[o.verb]}`}>{o.verb}</span>
+                  <span className="min-w-0">{o.text}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 space-y-1 border-t border-border pt-2 text-[12px] leading-relaxed">
+              {brief.lines.map((l) => (
+                <p key={l}>{l}</p>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">{brief.footer}</p>
+          </Card>
+        )}
+
         {/* ---- The dial ---- */}
         {!setting ? (
           <Card className="mt-3 px-4 py-4 text-[12px] leading-relaxed text-muted">

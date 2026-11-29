@@ -21,6 +21,7 @@ import { sensaAccessToken } from "./sensa-auth";
 import { refreshSensaAndWait, sensaDeskStatus } from "./sensa-desk";
 import { marketDay, readHedgeLog, recordHedgeLog } from "./hedge-log";
 import { hedgeLogLine, hedgeNeeds, hedgeReading } from "./hedge-reading";
+import { hedgeBrief } from "./hedge-brief";
 
 const FILE = path.join(process.cwd(), "data", "hedge-daily.json");
 const RUN_AT_MIN = 16 * 60 + 20; // 4:20 pm in New York, twenty minutes after the close
@@ -32,7 +33,7 @@ export interface HedgeDailyStatus {
   autoAt: string | null; // when that run finished
   ranAt: string | null; // the last run of any kind, scheduled or by hand
   error: string | null;
-  accounts: Record<string, { setting: string | null; needs: string[] }>;
+  accounts: Record<string, { setting: string | null; needs: string[]; brief?: string }>; // brief: the day's order list as text, ready to send
 }
 
 const EMPTY: HedgeDailyStatus = { autoDay: null, autoAt: null, ranAt: null, error: null, accounts: {} };
@@ -103,7 +104,7 @@ async function runOnce(scheduled: boolean): Promise<HedgeDailyStatus> {
       if (line) recordHedgeLog({ ...line, auto: true });
       const needs = hedgeNeeds(reading, previous);
       if (sensaNote) needs.push(sensaNote);
-      accounts[a.id] = { setting: reading.live, needs };
+      accounts[a.id] = { setting: reading.live, needs, brief: hedgeBrief(reading, previous)?.text };
     } catch {
       accounts[a.id] = { setting: null, needs: ["The routine could not be worked out for this account."] };
     }

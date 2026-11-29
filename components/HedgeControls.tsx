@@ -285,3 +285,24 @@ export function RunRoutineNow() {
     </span>
   );
 }
+
+/** Copy a block of text (the day's brief) to the clipboard. */
+export function CopyText({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setState("done");
+    } catch {
+      setState("failed");
+    }
+    setTimeout(() => setState("idle"), 2500);
+  }
+
+  return (
+    <button type="button" onClick={copy} className={chipButton}>
+      {state === "done" ? "Copied" : state === "failed" ? "Could not copy" : label}
+    </button>
+  );
+}
