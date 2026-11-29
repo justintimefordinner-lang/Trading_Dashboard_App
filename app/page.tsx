@@ -222,14 +222,16 @@ export default async function HomePage() {
           cover.protectedPct != null ? (
             <Link
               href="/hedge?tab=hedges"
-              title={`What the hedges on would pay at expiry after a ${Math.round(CRASH_FALL * 100)}% fall with VIX at ${CRASH_VIX}, as a share of what real exposure would lose in it. An estimate from the Hedge Desk.`}
+              title={`What the hedges on would pay at expiry after a ${Math.round(CRASH_FALL * 100)}% fall with VIX at ${CRASH_VIX}, in dollars, and as a share of what real exposure would lose in that fall. An estimate from the Hedge Desk.`}
               className="mb-0.5 shrink-0 text-right active:opacity-80"
             >
               <div className="text-[10px] uppercase tracking-wide text-muted">Protected</div>
-              <div className={`tabular text-xl font-bold leading-tight ${cover.protectedPct >= 0.005 ? "text-emerald-300" : "text-amber-300"}`}>
-                {Math.round(cover.protectedPct * 100)}%
+              <div className={`tabular text-xl font-bold leading-tight ${cover.crashPays >= 1 ? "text-emerald-300" : "text-amber-300"}`}>
+                <Amt>{fmtMoney(Math.round(cover.crashPays))}</Amt>
               </div>
-              <div className="text-[10px] leading-tight text-muted">of a {Math.round(CRASH_FALL * 100)}% crash ›</div>
+              <div className="text-[10px] leading-tight text-muted">
+                {Math.round(cover.protectedPct * 100)}% of a {Math.round(CRASH_FALL * 100)}% crash ›
+              </div>
             </Link>
           ) : undefined
         }
