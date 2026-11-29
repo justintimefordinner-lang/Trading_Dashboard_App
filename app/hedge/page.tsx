@@ -1058,16 +1058,6 @@ function Meter({ label, used, cap, note }: { label: string; used: number; cap: n
     </div>
   );
 }
-| null; over: boolean }) {
-  // The bar runs to 100% of the account, or further when exposure is past it.
-  const scale = Math.max(1, pctNow, ceiling ?? 0) * 1.05;
-  return (
-    <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
-      <div className={`absolute inset-y-0 left-0 ${over ? "bg-rose-400" : "bg-emerald-400"}`} style={{ width: `${Math.min(100, (Math.max(0, pctNow) / scale) * 100)}%` }} />
-      {ceiling != null && <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${(ceiling / scale) * 100}%` }} title="ceiling" />}
-    </div>
-  );
-}
 
 function PlanCard({ line, spot, canBuy }: { line: PlanLine; spot: number | null; canBuy: boolean }) {
   const q = line.quote;

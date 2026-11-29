@@ -531,7 +531,6 @@ export interface Exposure {
   pct: number | null; // total, as a share of the account
   plainPct: number | null;
   items: ExposureItem[]; // per symbol and kind, largest first
-| null; // of the account
   ceiling: number | null;
   over: number; // $ above the ceiling, 0 when under
   leveraged: { sym: string; x: number }[];
