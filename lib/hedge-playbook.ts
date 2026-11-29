@@ -392,52 +392,100 @@ export const CLIPS: Record<HedgeSetting, { n: number; how: string }> = {
   crisis: { n: 1, how: "a floor put at most, while the other hedges are being sold" },
 };
 
-export interface HedgeSpend {
-  quarter: number; // premium paid for hedges opened this calendar quarter
-  year: number; // …this calendar year
-  realizedYear: number; // profit or loss on hedges closed this year
-  realizedQuarter: number; // …and on those closed this quarter
-  undated: number; // open hedges with no open date (counted in the year, not the quarter)
+/** A hedge the broker history shows closed this year. */
+export interface ClosedHedge {
+  id: string;
+  label: string; // "QQQ 715/690 put spread"
+  qty: number;
+  openedAt: string | null; // older records can lack a date
+  closedAt: string | null;
+  paid: number; // premium paid at the open
+  back: number; // what came back at the close (0 when it expired worthless)
+  pnl: number;
 }
 
-/** What has gone into hedges this quarter and this year: the ones still open plus
- *  the ones the broker history shows closed. */
+export interface HedgeSpend {
+  quarter: number; // what hedges opened this calendar quarter have cost: see hedgeSpend
+  year: number; // …this calendar year
+  paidYear: number; // premium paid for hedges opened this year, before anything came back
+  realizedYear: number; // profit or loss on hedges closed this year
+  realizedQuarter: number; // …and on those closed this quarter
+  wonQuarter: number; // profit on the winners closed this quarter (the losers are already in the cost)
+  undated: number; // open hedges with no open date (counted in the year, not the quarter)
+  closed: ClosedHedge[]; // hedges opened or closed this year, newest close first
+}
+
+/** What hedges have cost this quarter and this year, which is what the budget and
+ *  the yearly cap are measured against.
+ *
+ *  A hedge still open counts at the premium paid, all of it at risk. A closed one
+ *  counts at what it lost: premium paid less what came back, never below zero. So a
+ *  hedge sold for what it cost has spent nothing, and one that expired worthless has
+ *  spent all of it. Counting premium paid alone would let a few round trips use up
+ *  the year's cap while costing the account almost nothing. */
 export function hedgeSpend(lots: HedgeLot[], closedLongs: ClosedLeap[], closedSpreads: ClosedSpread[], today: Date = new Date()): HedgeSpend {
   const y = today.getUTCFullYear();
   const yearStart = `${y}-01-01`;
   const qMonth = Math.floor(today.getUTCMonth() / 3) * 3 + 1;
   const quarterStart = `${y}-${String(qMonth).padStart(2, "0")}-01`;
-  const out: HedgeSpend = { quarter: 0, year: 0, realizedYear: 0, realizedQuarter: 0, undated: 0 };
-  const realized = (closedAt: string | null | undefined, pnl: number) => {
-    const d = (closedAt ?? "").slice(0, 10);
-    if (d >= yearStart) out.realizedYear += pnl;
-    if (d >= quarterStart) out.realizedQuarter += pnl;
-  };
-  const add = (openedAt: string | null | undefined, cost: number, open: boolean) => {
+  const out: HedgeSpend = { quarter: 0, year: 0, paidYear: 0, realizedYear: 0, realizedQuarter: 0, wonQuarter: 0, undated: 0, closed: [] };
+  const add = (openedAt: string | null | undefined, paid: number, cost: number, open: boolean) => {
     const d = (openedAt ?? "").slice(0, 10);
     if (!d) {
       if (open) out.undated += 1;
       out.year += cost;
+      out.paidYear += paid;
       return;
     }
-    if (d >= yearStart) out.year += cost;
+    if (d >= yearStart) {
+      out.year += cost;
+      out.paidYear += paid;
+    }
     if (d >= quarterStart) out.quarter += cost;
   };
-  for (const l of lots) add(l.openedAt, l.cost, true);
+  for (const l of lots) add(l.openedAt, l.cost, l.cost, true);
   const isHedge = (symbol: string, optionType: "call" | "put") => {
     const s = hedgeSym(symbol);
     return s != null && (s === "VIX" ? optionType === "call" : optionType === "put");
   };
+  const close = (h: ClosedHedge) => {
+    add(h.openedAt, h.paid, Math.max(0, -h.pnl), false);
+    const d = (h.closedAt ?? "").slice(0, 10);
+    if (d >= yearStart) out.realizedYear += h.pnl;
+    if (d >= quarterStart) {
+      out.realizedQuarter += h.pnl;
+      out.wonQuarter += Math.max(0, h.pnl);
+    }
+    if (d >= yearStart || (h.openedAt ?? "").slice(0, 10) >= yearStart) out.closed.push(h);
+  };
   for (const c of closedLongs) {
     if (!isHedge(c.symbol, c.optionType)) continue;
-    add(c.openedAt, c.costBasis, false);
-    realized(c.closedAt, c.realizedPnl);
+    close({
+      id: `long-${c.id}`,
+      label: `${hedgeSym(c.symbol)} ${c.strike} ${c.optionType}`,
+      qty: c.contracts,
+      openedAt: c.openedAt,
+      closedAt: c.closedAt,
+      paid: c.costBasis,
+      back: c.proceeds,
+      pnl: c.realizedPnl,
+    });
   }
   for (const c of closedSpreads) {
     if (c.isCredit || !isHedge(c.symbol, c.optionType)) continue;
-    add(c.openedAt, Math.abs(c.netOpen), false);
-    realized(c.closedAt, c.realizedPnl);
+    const paid = Math.abs(c.netOpen);
+    close({
+      id: `spread-${c.id}`,
+      label: `${hedgeSym(c.symbol)} ${c.longStrike}/${c.shortStrike} ${c.optionType} spread`,
+      qty: c.contracts,
+      openedAt: c.openedAt,
+      closedAt: c.closedAt,
+      paid,
+      back: paid + c.realizedPnl,
+      pnl: c.realizedPnl,
+    });
   }
+  out.closed.sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""));
   return out;
 }
 
@@ -473,7 +521,7 @@ export function hedgeBudget(setting: HedgeSetting, totalValue: number, lots: Hed
   const bookRoom = Math.max(0, bookCap - bookCost);
   // Half of every win funds the next round; the other half stays in cash. The
   // yearly cap and the limit on the book still bound what the bonus can buy.
-  const bonus = Math.max(0, spend.realizedQuarter) / 2;
+  const bonus = spend.wonQuarter / 2;
   const quarterRoom = Math.max(0, quarterHi + bonus - spend.quarter);
   const room = Math.min(quarterRoom, yearRoom, bookRoom);
   let limitedBy: string | null = null;

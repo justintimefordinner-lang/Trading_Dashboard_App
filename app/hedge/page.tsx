@@ -128,7 +128,7 @@ const DESK_NUMBERS: [string, string][] = [
   ["Limit prices", "Buy at the mid plus a third of the bid-ask spread. Sell at the mid minus a third. Never chase."],
   ["After a sale", "Half of every profit funds the next round; half stays in cash as protection already collected. It is not spent the same week on more insurance at panic prices. Buy again only on a new low, or when the dial moves back to Calm or Uneasy."],
   ["Stock-equivalents", "A sold put counts as about 30% of the stock (its delta when known). A LEAPS call counts as about 75%. A leveraged fund counts at its leverage."],
-  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge spend: 5% of the account a year, a hard stop until January. Premium at risk in the whole hedge book: 3% of the account at any time."],
+  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge spend: 5% of the account a year, a hard stop until January, counted as what hedges have cost: premium paid for the ones still open, and what the closed ones lost. Premium at risk in the whole hedge book: 3% of the account at any time."],
 ];
 
 const WHEEL_RULES: string[] = [
@@ -480,7 +480,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                   }
                 />
                 {budget.bonus > 0 && <Row k="Half of this quarter's hedge profit, back in" v={<span className="text-emerald-300">+{usd(budget.bonus)}</span>} />}
-                <Row k="Spent on hedges this quarter" v={usd(budget.spentQuarter)} />
+                <Row k="Hedges have cost this quarter" v={usd(budget.spentQuarter)} />
                 <Row
                   k="Room left this quarter"
                   v={<span className={budget.room > 0 ? "text-emerald-300" : "text-amber-300"}>{usd(budget.room)}</span>}
@@ -504,6 +504,12 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                 <Meter label="This year" used={budget.spentYear} cap={budget.yearlyCap} note={`${pct(YEARLY_CAP)} of the account, a hard stop until January`} />
                 <Meter label="Premium at risk in the hedge book" used={budget.bookCost} cap={budget.bookCap} note={`${pct(BOOK_CAP)} of the account at any time`} />
               </div>
+              {spend.paidYear - spend.year > 0.5 && (
+                <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                  {usd(spend.paidYear)} went into hedges this year and {usd(spend.paidYear - spend.year)} of it came back when they were closed, so {usd(spend.year)} counts
+                  against the budget and the caps. A hedge still open counts at what was paid; a closed one counts at what it lost. They are listed under Open hedges.
+                </p>
+              )}
               {spend.realizedYear !== 0 && (
                 <p className="mt-2 text-[11px] leading-relaxed text-muted">
                   Hedges closed this year: <span className={spend.realizedYear > 0 ? "text-emerald-300" : "text-rose-300"}>{signed(spend.realizedYear)}</span>.
@@ -588,6 +594,37 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
         <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
           Counted as hedges: puts and bought put spreads on QQQ, SMH and the other index funds, and calls or call spreads on VIX. Each row shows the first exit rule that applies today. The ladder is cumulative, and the page cannot see what has already been sold from a lot.
         </p>
+
+        {spend.closed.length > 0 && (
+          <>
+            <SectionTitle>Closed this year</SectionTitle>
+            <Card className="divide-y divide-border">
+              {spend.closed.map((h) => (
+                <div key={h.id} className="px-4 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="min-w-0 text-sm font-semibold">
+                      {h.label} <span className="font-normal text-muted">×{h.qty}</span>
+                    </div>
+                    <span className={`tabular shrink-0 text-xs font-semibold ${h.pnl >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{signed(h.pnl)}</span>
+                  </div>
+                  <div className="tabular mt-0.5 text-[11px] text-muted">
+                    {day(h.openedAt ?? "")} to {day(h.closedAt ?? "")} · paid {usd(h.paid)} · back {usd(h.back)} · counts {usd(Math.max(0, -h.pnl))}
+                  </div>
+                </div>
+              ))}
+              <div className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[11px] text-muted">
+                <span>All of them</span>
+                <span className="tabular text-right">
+                  paid {usd(spend.closed.reduce((s, h) => s + h.paid, 0))} · back {usd(spend.closed.reduce((s, h) => s + h.back, 0))} · counts{" "}
+                  {usd(spend.closed.reduce((s, h) => s + Math.max(0, -h.pnl), 0))}
+                </span>
+              </div>
+            </Card>
+            <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
+              These are picked out by what they are, not by why they were bought, so a bearish trade on an index fund lands here too. Each counts against the budget and the yearly cap at what it lost, and nothing if it was sold for what it cost or more.
+            </p>
+          </>
+        )}
 
           </>
         )}
@@ -1096,7 +1133,17 @@ function PlanCard({ line, spot, canBuy }: { line: PlanLine; spot: number | null;
           <div className="text-muted">
             Limit {price(q.price)} a share.{" "}
             {!q.ok ? (
-              <span className="font-medium text-amber-300">Over the skip line: skip it this round.</span>
+              <>
+                <span className="font-medium text-amber-300">Over the skip line: skip it this round.</span>
+                {canBuy && (
+                  <span>
+                    {" "}
+                    {q.contracts >= 1
+                      ? `At this price the piece would buy ${q.contracts} contract${q.contracts === 1 ? "" : "s"} for ${usd(q.cost)}.`
+                      : `One contract (${usd(q.price * 100)}) is more than this piece.`}
+                  </span>
+                )}
+              </>
             ) : !canBuy ? (
               <span>Under the skip line, but nothing is being bought right now.</span>
             ) : q.contracts >= 1 ? (
