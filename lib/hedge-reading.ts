@@ -20,8 +20,11 @@ import {
   hedgeSpend,
   readDial,
   realExposure,
+  rollTarget,
+  rollWords,
   vxnZone,
   type HedgeSetting,
+  type RollTarget,
 } from "./hedge-playbook";
 
 export interface HedgeReadingInput {
@@ -76,8 +79,16 @@ export async function hedgeReading(i: HedgeReadingInput) {
   const toRoll = lots.filter((l) => l.action.tone === "roll").length;
   const bookCost = lots.reduce((s, l) => s + l.cost, 0);
   const bookValue = lots.reduce((s, l) => s + l.value, 0);
+  // Where each hedge on the roll rung goes: the same strikes further out, priced when there is a chain for the fund.
+  const rolls: Record<string, RollTarget> = {};
+  for (const l of lots) {
+    if (l.action.tone !== "roll") continue;
+    const target = rollTarget(l, l.sym === "QQQ" ? desk.chains.QQQ : l.sym === "SMH" ? desk.chains.SMH : null, today);
+    if (target) rolls[l.id] = target;
+  }
 
   return {
+    rolls,
     today,
     desk,
     vix,
@@ -149,7 +160,8 @@ export function hedgeNeeds(r: HedgeReading, previousSetting: string | null = nul
     out.push(`The dial moved from ${SETTING_LABEL[previousSetting]} to ${SETTING_LABEL[r.live]}.`);
   }
   for (const l of r.lots) {
-    if (l.action.tone === "sell" || l.action.tone === "roll") out.push(`${l.label} ×${l.qty}: ${l.action.text}. ${l.action.why}`);
+    if (l.action.tone === "sell") out.push(`${l.label} ×${l.qty}: ${l.action.text}. ${l.action.why}`);
+    else if (l.action.tone === "roll") out.push(`${l.label} ×${l.qty}: ${l.action.why}${r.rolls[l.id] ? ` ${rollWords(l, r.rolls[l.id])}` : ""}`);
   }
   out.push(...r.flags);
   if (r.plan && r.budget && r.budget.room > 0 && !r.jumped) {

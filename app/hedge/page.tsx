@@ -36,6 +36,7 @@ import {
   CLIPS,
   CRASH_FALL,
   CRASH_VIX,
+  rollWords,
   SETTINGS,
   SETTING_DOES,
   SETTING_LABEL,
@@ -650,7 +651,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
         ) : (
           <Card className="divide-y divide-border">
             {lots.map((l) => (
-              <LotRow key={l.id} lot={l} />
+              <LotRow key={l.id} lot={l} roll={reading.rolls[l.id] ? rollWords(l, reading.rolls[l.id]) : null} />
             ))}
             {budget && (
               <div className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[11px] text-muted">
@@ -1274,7 +1275,7 @@ function PlanCard({ line, spot, canBuy }: { line: PlanLine; spot: number | null;
   );
 }
 
-function LotRow({ lot }: { lot: HedgeLot }) {
+function LotRow({ lot, roll }: { lot: HedgeLot; roll: string | null }) {
   return (
     <div className="px-4 py-3">
       <div className="flex items-start justify-between gap-3">
@@ -1299,6 +1300,7 @@ function LotRow({ lot }: { lot: HedgeLot }) {
         {lot.widthPct != null && <span className="text-muted"> · {pct(lot.widthPct)} of its width</span>}
       </div>
       <p className="mt-1 text-[11px] leading-relaxed text-muted">{lot.action.why}</p>
+      {roll && <p className="mt-1 text-[12px] leading-relaxed text-sky-200">{roll}</p>}
     </div>
   );
 }

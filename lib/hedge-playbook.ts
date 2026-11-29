@@ -847,6 +847,69 @@ function nearest(puts: DeskPut[], strike: number): DeskPut | null {
   return best;
 }
 
+// ---------------------------------------------------------------------------
+// What a hedge is rolled to
+// ---------------------------------------------------------------------------
+export interface RollTarget {
+  exp: string; // the expiration to move to
+  dte: number;
+  longStrike: number;
+  shortStrike: number | null;
+  price: number | null; // the buy limit for the new position, per share; null with no chain to price it
+  net: number | null; // that price less what the old hedge is worth, per share: what the roll costs
+}
+
+/** Where a hedge on the "roll" rung goes. The playbook rolls a paying spread "to a
+ *  similar one further out", a month out, and a far put (bought two to three months
+ *  out and rolled each quarter) to "a similar put further out". So: the same
+ *  strikes, one month past the current expiry for a spread, about a quarter out for
+ *  a far put. With a chain, the listed expiration nearest that date is used and the
+ *  move is priced; without one, the date and strikes still hold. */
+export function rollTarget(l: HedgeLot, chain: DeskChain | null | undefined, today: Date = new Date()): RollTarget | null {
+  if (l.type !== "put" && l.type !== "put-spread") return null; // VIX hedges are closed before they settle, not rolled
+  const wantDte = l.type === "put-spread" ? l.dte + 30 : Math.max(l.dte + 45, 90);
+  const each = l.qty > 0 ? l.value / (100 * l.qty) : 0;
+  if (chain) {
+    const byExp = new Map<string, DeskPut[]>();
+    for (const p of chain.puts) {
+      if (!(p.ask > 0)) continue;
+      const g = byExp.get(p.exp);
+      if (g) g.push(p);
+      else byExp.set(p.exp, [p]);
+    }
+    let best: { exp: string; dte: number; puts: DeskPut[] } | null = null;
+    for (const [exp, puts] of byExp.entries()) {
+      const dte = daysTo(exp, today);
+      if (dte < l.dte + 14) continue; // it has to be a real move out
+      if (best == null || Math.abs(dte - wantDte) < Math.abs(best.dte - wantDte)) best = { exp, dte, puts };
+    }
+    if (best) {
+      const long = nearest(best.puts, l.longStrike);
+      const short = l.shortStrike != null ? nearest(best.puts, l.shortStrike) : null;
+      if (long && (l.shortStrike == null || (short != null && short.strike < long.strike))) {
+        const price = buyLimit(long) - (short ? sellLimit(short) : 0);
+        if (price > 0) return { exp: best.exp, dte: best.dte, longStrike: long.strike, shortStrike: short ? short.strike : null, price, net: price - each };
+      }
+    }
+  }
+  const from = new Date(`${l.expiration}T00:00:00Z`).getTime();
+  const exp = new Date((Number.isFinite(from) ? from : today.getTime()) + (wantDte - l.dte) * DAY_MS).toISOString().slice(0, 10);
+  return { exp, dte: wantDte, longStrike: l.longStrike, shortStrike: l.shortStrike, price: null, net: null };
+}
+
+/** The roll as an instruction: what to move to, and what the move costs. */
+export function rollWords(l: HedgeLot, t: RollTarget): string {
+  const d = new Date(`${t.exp}T00:00:00Z`);
+  const when = Number.isFinite(d.getTime()) ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : t.exp;
+  const strikes = t.shortStrike != null ? `${strikeStr(t.longStrike)}/${strikeStr(t.shortStrike)} put spread` : `${strikeStr(t.longStrike)} put`;
+  if (t.price == null || t.net == null) {
+    return `Roll to the ${l.sym} ${strikes} expiring about ${when}: the same strikes, further out. There is no option chain here to price it, so ask your broker to quote the roll as one order.`;
+  }
+  const each = l.qty > 0 ? l.value / (100 * l.qty) : 0;
+  const total = `$${Math.round(Math.abs(t.net) * 100 * l.qty).toLocaleString("en-US")}`;
+  return `Roll to the ${l.sym} ${strikes} expiring ${when} (${t.dte} days out): sell this one at about $${each.toFixed(2)} and buy that one at a $${t.price.toFixed(2)} limit, a net ${t.net >= 0 ? "debit" : "credit"} of about $${Math.abs(t.net).toFixed(2)} a share, ${total} for ${l.qty === 1 ? "the one contract" : `all ${l.qty}`}.`;
+}
+
 interface Shape {
   sym: "QQQ" | "SMH";
   layer: PlanLine["layer"];

@@ -6,7 +6,7 @@
 // every order here is a rung the cash-in ladder already put the hedge on, or a
 // plan line already priced under its skip line. Nothing is placed.
 import type { HedgeReading } from "./hedge-reading";
-import { CRASH_FALL, SETTING_LABEL, type HedgeLot, type HedgeSetting } from "./hedge-playbook";
+import { CRASH_FALL, SETTING_LABEL, rollWords, type HedgeLot, type HedgeSetting, type RollTarget } from "./hedge-playbook";
 
 export type BriefVerb = "SELL" | "ROLL" | "LEAVE" | "HOLD" | "BUY";
 export interface BriefOrder {
@@ -52,7 +52,7 @@ const SELL_SHARE: Record<string, number> = {
   "Sell down to the last 40%": 0.6,
 };
 
-function lotOrder(l: HedgeLot): BriefOrder {
+function lotOrder(l: HedgeLot, roll: RollTarget | undefined): BriefOrder {
   const each = l.qty > 0 ? l.value / (100 * l.qty) : 0;
   const costEach = l.qty > 0 ? l.cost / (100 * l.qty) : 0;
   const times = l.multiple != null ? `${l.multiple.toFixed(1)}× the ${px(costEach)} cost` : `cost ${px(costEach)}`;
@@ -68,7 +68,7 @@ function lotOrder(l: HedgeLot): BriefOrder {
     const count = n == null ? `part of ${l.qty} ×` : n === l.qty ? `all ${l.qty} ×` : `${n} of ${l.qty} ×`;
     return { verb: "SELL", text: `${count} ${what(l, n ?? l.qty)} at about ${px(each)}, the mark (${times}). ${why}` };
   }
-  if (tone === "roll") return { verb: "ROLL", text: `${l.qty} × ${what(l, l.qty)}, worth about ${px(each)} (${times}). ${why}` };
+  if (tone === "roll") return { verb: "ROLL", text: `${l.qty} × ${what(l, l.qty)}, worth about ${px(each)} (${times}). ${why}${roll ? ` ${rollWords(l, roll)}` : ""}` };
   // Near worthless and close to expiry: there is nothing worth selling or rolling, so no order at all.
   if (tone === "expire") return { verb: "LEAVE", text: `${l.qty} × ${what(l, l.qty)} to run out: no order. It is worth about ${px(each)} (${times}). ${why}` };
 
@@ -96,7 +96,7 @@ export function hedgeBrief(r: HedgeReading, previousSetting: string | null = nul
   const gap = r.dial.gap != null ? ` VXN − VIX gap ${r.dial.gap.toFixed(1)}, so the tech-only flag is ${r.dial.techOnly ? "on" : "off"}.` : "";
   const dial = `Dial: ${label.toUpperCase()}${moved}. ${votes}. ${r.dial.agree} of ${r.dial.read} read ${label} or worse.${gap}`;
 
-  const orders: BriefOrder[] = r.lots.map(lotOrder);
+  const orders: BriefOrder[] = r.lots.map((l) => lotOrder(l, r.rolls[l.id]));
   for (const f of r.flags) orders.push({ verb: "SELL", text: `Account rule: ${f}` });
 
   // Buying: every plan line priced under its skip line, or the reason there is none.
