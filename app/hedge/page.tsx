@@ -19,6 +19,7 @@ import { appFeed } from "@/lib/refresh-status";
 import { getClosedLeaps } from "@/lib/leaps-closed";
 import { getClosedSpreads } from "@/lib/spreads-closed";
 import { getHedgeDesk } from "@/lib/hedge-desk";
+import { refreshSensaIfStale } from "@/lib/sensa-desk";
 import { fmtMoney } from "@/lib/calc";
 import {
   BOOK_CAP,
@@ -162,6 +163,9 @@ export default async function HedgePage() {
   const example = snap.meta.source === "example";
   const { id, data } = await getSelectedAccount(snap);
   const vixSnap = getVixSnapshot(example);
+  // With a Sensa Market sign-in, top up its data in the background when it is stale.
+  // Never awaited: this load reads whatever is on disk.
+  if (!example) refreshSensaIfStale();
   const desk = await getHedgeDesk(example);
   const [closedLongs, closedSpreads] = await Promise.all([getClosedLeaps(), getClosedSpreads()]);
   const today = new Date();
@@ -398,7 +402,7 @@ export default async function HedgePage() {
                   <span>
                     {desk.asOf
                       ? `Contracts are priced from ${desk.chainSource === "sensa" ? "Sensa Market's" : "the Schwab bridge's"} QQQ and SMH chains as of ${stamp(desk.asOf)}, at the mid plus a third of the bid-ask spread. Check the live quote before placing anything.`
-                      : "No QQQ and SMH put chains are in the data yet, so strikes and skip lines are worked from the fund prices alone. Compare the skip line with your broker's quote."}
+                      : "No QQQ and SMH put chains are in the data yet, so strikes and skip lines are worked from the fund prices alone. Compare the skip line with your broker's quote, or connect Sensa Market in Settings to have contracts priced here."}
                   </span>
                 </li>
               </ul>

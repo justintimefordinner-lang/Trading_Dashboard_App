@@ -6,6 +6,7 @@
 import { useState, type ReactNode } from "react";
 import { setIvSkew } from "@/lib/simConfig";
 import { SchwabConnect } from "@/components/SchwabConnect";
+import { SensaConnect } from "@/components/SensaConnect";
 import { LayoutToggle } from "@/components/LayoutToggle";
 import { ManualPositions } from "@/components/ManualPositions";
 import type { ManualAccount } from "@/lib/manual-positions";
@@ -244,6 +245,9 @@ export function SettingsForm({
           <SchwabConnect bridge={b.id} />
         </MenuItem>
       ))}
+      <MenuItem title="Sensa Market connection" subtitle="Optional · option chains and the VIX curve for the Hedge Desk">
+        <SensaConnect />
+      </MenuItem>
       <MenuItem
         title="Combine views"
         subtitle={

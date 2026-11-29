@@ -23,13 +23,18 @@ built-in demo dataset, so you can explore the whole UI immediately.
   the drawdown, where at least two of the four must agree; this quarter's insurance budget with
   the 5% yearly cap and the 3% limit on the hedge book; the standard hedge for the setting with
   its strikes and skip line in dollars (priced from the QQQ and SMH put chains when the bridge
-  writes `data/hedge-desk.json`, or the trader writes `data/hedge-desk-sensa.json` from Sensa Market); the cash-in ladder over the index puts, put spreads and VIX
+  writes `data/hedge-desk.json`, or from Sensa Market once connected); the cash-in ladder over the index puts, put spreads and VIX
   call spreads already owned; real exposure (shares, LEAPS and sold puts as stock) against its
   ceiling; and the Friday routine as a checklist. Read-only: it places and gates nothing
 - **Chart a Ticker** — on-demand 2-year daily chart for any symbol: candles, Bollinger Bands,
   50/200-day SMA with golden/death cross markers, MACD and RSI panes, plus call/put walls for
   names you hold. Bars come from Yahoo Finance via the app's own `/api/chart` route. Hold any
   ticker anywhere in the app for 1.8 seconds to open it there
+- **Sensa Market connection** — optional, in Settings, the same paste flow as the Schwab one: start a
+  sign-in, approve it in your browser, paste back the address it lands on. The dashboard then calls
+  Sensa Market's MCP server itself (plain HTTPS, no model) about every 15 minutes in market hours for the
+  QQQ and SMH put chains and the VIX curve the Hedge Desk prices from. The token is kept beside the Schwab
+  credentials in the bridge state folder, never in `data/`, and is never sent to the browser
 - **Sensa Market links** — outbound links (new tab, no login, nothing fetched) into
   sensamarket.com: the charted name's overview, chains, Greeks, open interest, flow and CSP
   builder on Chart a Ticker and on each Quant pick; the site's screener, sector heat map,

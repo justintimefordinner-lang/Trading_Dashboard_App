@@ -3,7 +3,7 @@
 //
 // Two optional files feed it, in the same shape:
 //   data/hedge-desk.json        the Schwab bridge, alongside its hourly scan (hedge_desk.py)
-//   data/hedge-desk-sensa.json  the trader, from Sensa Market, when a Sensa sign-in exists
+//   data/hedge-desk-sensa.json  this dashboard, from Sensa Market, once connected in Settings (lib/sensa-desk.ts)
 // The bridge's file wins wherever it has something; Sensa's fills the gaps. Its
 // VIX "futures" are worked out from VIX options by put-call parity, since Sensa
 // has no futures feed.
