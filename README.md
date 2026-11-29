@@ -26,6 +26,10 @@ built-in demo dataset, so you can explore the whole UI immediately.
   writes `data/hedge-desk.json`, or from Sensa Market once connected); the cash-in ladder over the index puts, put spreads and VIX
   call spreads already owned; real exposure (shares, LEAPS and sold puts as stock) against its
   ceiling; and the Friday routine as a checklist. Read-only: it places and gates nothing
+  It is laid out in tabs (brief and dial, positions and account, open hedges, market data, daily
+  log, rules). Simulate previews the budget, the plan and the ceiling on any of the four settings.
+  An account's high-water mark and the two VIX futures can be set by hand, and a daily log keeps one
+  line per day with a note for what was bought and sold
 - **Chart a Ticker** — on-demand 2-year daily chart for any symbol: candles, Bollinger Bands,
   50/200-day SMA with golden/death cross markers, MACD and RSI panes, plus call/put walls for
   names you hold. Bars come from Yahoo Finance via the app's own `/api/chart` route. Hold any

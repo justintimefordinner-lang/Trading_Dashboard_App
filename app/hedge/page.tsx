@@ -6,7 +6,10 @@
 // then tick the routine off. The reference sections underneath are the playbook's
 // tables, restated. Read-only: nothing here places or gates a trade.
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Card, PageHeader, SectionTitle } from "@/components/ui";
+import { Donut, type DonutSlice } from "@/components/charts";
+import { HighWaterForm, LogNote, RefreshQuotes, VixFuturesForm } from "@/components/HedgeControls";
 import { ShowAmounts } from "@/components/privacy";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { DataRefresh } from "@/components/DataRefresh";
@@ -20,6 +23,9 @@ import { getClosedLeaps } from "@/lib/leaps-closed";
 import { getClosedSpreads } from "@/lib/spreads-closed";
 import { getHedgeDesk } from "@/lib/hedge-desk";
 import { refreshSensaIfStale } from "@/lib/sensa-desk";
+import { sensaAuthStatus } from "@/lib/sensa-auth";
+import { MANUAL_VX_DAYS, freshManualVx, readHedgeSettings, type HedgeSettings } from "@/lib/hedge-settings";
+import { marketDay, readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
 import { fmtMoney } from "@/lib/calc";
 import {
   BOOK_CAP,
@@ -157,7 +163,29 @@ const WORDS: [string, string][] = [
   ["Skip line", "The price above which that hedge is not bought this round."],
 ];
 
-export default async function HedgePage() {
+const TABS: { key: string; label: string }[] = [
+  { key: "brief", label: "Brief & dial" },
+  { key: "positions", label: "Positions & account" },
+  { key: "hedges", label: "Open hedges" },
+  { key: "market", label: "Market data" },
+  { key: "log", label: "Daily log" },
+  { key: "rules", label: "Rules" },
+];
+
+/** A link to the Hedge Desk that keeps the tab and the simulated setting. */
+function deskHref(tab: string, sim: string | null): string {
+  const p = new URLSearchParams();
+  if (tab !== "brief") p.set("tab", tab);
+  if (sim) p.set("as", sim);
+  const s = p.toString();
+  return s ? `/hedge?${s}` : "/hedge";
+}
+
+export default async function HedgePage({ searchParams }: { searchParams: Promise<{ tab?: string; as?: string }> }) {
+  const query = await searchParams;
+  const tab = TABS.some((t) => t.key === query.tab) ? (query.tab as string) : "brief";
+  // Simulate: preview the budget, the plan and the ceiling as another setting.
+  const sim: HedgeSetting | null = SETTINGS.find((s) => s === query.as) ?? null;
   const feed = await appFeed();
   const snap = await getSnapshot();
   const example = snap.meta.source === "example";
@@ -173,22 +201,66 @@ export default async function HedgePage() {
   const vix = vixSnap?.inputs.vix ?? null;
   const vxn = vixSnap?.inputs.vxn ?? null;
   const total = data.summary.totalValue;
-  // Best value on record: the snapshot's value history and today.
-  const high = Math.max(total, ...data.valueHistory.map((p) => p.value).filter((v) => Number.isFinite(v)));
+  // What the user has set by hand: the account's high-water mark and the VIX futures.
+  const settings: HedgeSettings = example ? {} : readHedgeSettings();
+  const manualHigh = settings.highWater?.[id] ?? null;
+  const manualVx = freshManualVx(settings);
+  // Best value on record: the snapshot's value history and today. A mark set by hand replaces the history.
+  const recordedHigh = Math.max(total, ...data.valueHistory.map((p) => p.value).filter((v) => Number.isFinite(v)));
+  const high = manualHigh != null ? Math.max(manualHigh, total) : recordedHigh;
   const drawdown = high > 0 ? Math.max(0, (high - total) / high) : null;
+  // The curve: futures typed in by hand win while fresh, then the bridge's quotes, then Sensa's option-implied pair.
+  const vxFront = manualVx ? manualVx.front : desk.vxFront;
+  const vxNext = manualVx ? manualVx.next : desk.vxNext;
+  const curveFrom: "hand" | "futures" | "options" | null = manualVx ? "hand" : desk.curveFrom;
 
-  const dial = readDial({ vxn, vix, vxFront: desk.vxFront, vxNext: desk.vxNext, vix3m: vixSnap?.inputs.vix3m ?? null, drawdown });
-  const setting = dial.setting;
+  const dial = readDial({ vxn, vix, vxFront, vxNext, vix3m: vixSnap?.inputs.vix3m ?? null, drawdown });
+  const live = dial.setting;
+  const setting = sim ?? live;
   const lots = hedgeBook(data, vix, today);
   const spend = hedgeSpend(lots, closedLongs.closed, closedSpreads.closed, today);
   const zone = vxnZone(vxn);
-  const exposure = realExposure(data, exposureCeiling(vxn, setting), lots);
+  const exposure = realExposure(data, exposureCeiling(sim ? null : vxn, setting), lots);
   const flags = bookFlags(lots, total, high);
   const budget = setting ? hedgeBudget(setting, total, lots, spend) : null;
-  const plan = setting && budget ? hedgePlan({ setting, spots: desk.spots, chains: desk.chains, gap: dial.gap, vixFuture: desk.vxFront, clip: budget.clip, today }) : null;
+  const plan = setting && budget ? hedgePlan({ setting, spots: desk.spots, chains: desk.chains, gap: dial.gap, vixFuture: vxFront, clip: budget.clip, today }) : null;
   const jumped = desk.volJump != null && desk.volJump >= 15;
   const toSell = lots.filter((l) => l.action.tone === "sell").length;
   const toRoll = lots.filter((l) => l.action.tone === "roll").length;
+  const sensaConnected = !example && sensaAuthStatus().connected;
+  const bookCost = lots.reduce((s, l) => s + l.cost, 0);
+  const bookValue = lots.reduce((s, l) => s + l.value, 0);
+
+  // The day's line in the log, always from the live reading, never a simulated one.
+  if (!example && live) {
+    recordHedgeLog({
+      date: marketDay(today),
+      account: id,
+      at: today.toISOString(),
+      setting: live,
+      vxn,
+      vix,
+      gap: dial.gap,
+      curve: dial.signals[2].reading,
+      drawdown,
+      total,
+      spentQuarter: spend.quarter,
+      spentYear: spend.year,
+      bookCost,
+      bookValue,
+      exposure: exposure.pct,
+      toSell,
+    });
+  }
+  const log = example ? [] : readHedgeLog(id).slice(0, 60);
+
+  const exposureParts: (DonutSlice & { note?: string })[] = [
+    { label: "Shares", value: exposure.sharesPlain, color: "#3b82f6" },
+    { label: "LEAPS calls", value: exposure.leaps, color: "#f97316" },
+    { label: "Sold puts", value: exposure.soldPuts, color: "#10b981" },
+    { label: "Leverage add-on", value: exposure.addOn, color: "#f59e0b", note: exposure.leveraged.map((l) => `${l.sym} ${l.x}×`).join(", ") },
+  ];
+  const share = (n: number) => (total > 0 ? pct(n / total, 1) : "—");
 
   const routine: RoutineStep[] = [
     {
@@ -199,7 +271,7 @@ export default async function HedgePage() {
     {
       id: "dial",
       text: "Set the dial. At least two of the four numbers must agree to move it. Note whether the VXN − VIX gap is over 8.",
-      now: setting ? `${SETTING_LABEL[setting]}: ${dial.agree} of ${dial.read} numbers read ${SETTING_LABEL[setting]} or worse. Gap ${dial.techOnly ? "over" : "not over"} 8.` : "No reading yet.",
+      now: live ? `${SETTING_LABEL[live]}: ${dial.agree} of ${dial.read} numbers read ${SETTING_LABEL[live]} or worse. Gap ${dial.techOnly ? "over" : "not over"} 8.` : "No reading yet.",
     },
     {
       id: "exposure",
@@ -235,12 +307,74 @@ export default async function HedgePage() {
           subtitle={
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <AccountSwitcher accounts={snap.accounts} selectedId={id} />
-              <span>· {setting ? `dial at ${SETTING_LABEL[setting]}` : "no reading"}</span>
+              <span>· {live ? `dial at ${SETTING_LABEL[live]}` : "no reading"}</span>
               <DataRefresh status={feed} />
             </span>
           }
+          right={
+            setting ? (
+              <span className={`shrink-0 rounded-full px-3 py-1 text-sm font-bold uppercase tracking-wide ring-1 ring-inset ${SETTING_TONE[setting].chip}`}>{SETTING_LABEL[setting]}</span>
+            ) : undefined
+          }
         />
 
+        {/* ---- Controls: refresh, simulate ---- */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <RefreshQuotes sensaConnected={sensaConnected} />
+          {dial.gap != null && (
+            <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset ${dial.techOnly ? "bg-amber-500/15 text-amber-300 ring-amber-500/30" : "bg-surface-2 text-muted ring-border"}`}>
+              Tech-only {dial.techOnly ? "on" : "off"} · gap {dial.gap.toFixed(2)}
+            </span>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-muted">Simulate:</span>
+          <Link
+            href={deskHref(tab, null)}
+            scroll={false}
+            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset ${sim == null ? "bg-surface text-text ring-white/60" : "bg-surface-2 text-muted ring-border"}`}
+          >
+            Live
+          </Link>
+          {SETTINGS.map((k) => (
+            <Link
+              key={k}
+              href={deskHref(tab, k)}
+              scroll={false}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset ${sim === k ? SETTING_TONE[k].chip : "bg-surface-2 text-muted ring-border"}`}
+            >
+              {SETTING_LABEL[k]}
+            </Link>
+          ))}
+        </div>
+        {sim && (
+          <Card className="mt-2 bg-amber-500/5 px-4 py-2.5 text-[12px] leading-relaxed text-amber-200 ring-1 ring-inset ring-amber-500/25">
+            Simulating {SETTING_LABEL[sim]}: the budget, what to buy and the exposure ceiling are shown as they would be on that setting. The live reading is{" "}
+            {live ? SETTING_LABEL[live] : "not available"}, and the four inputs below are live.
+          </Card>
+        )}
+
+        {/* ---- Tabs ---- */}
+        <div className="-mx-4 mt-3 overflow-x-auto px-4">
+          <div className="flex w-max gap-1.5 border-b border-border pb-2">
+            {TABS.map((t) => (
+              <Link
+                key={t.key}
+                href={deskHref(t.key, sim)}
+                scroll={false}
+                aria-current={tab === t.key ? "page" : undefined}
+                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium ring-1 ring-inset ${
+                  tab === t.key ? "bg-surface text-text ring-white/60" : "bg-surface-2 text-muted ring-border"
+                }`}
+              >
+                {t.label}
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        {tab === "brief" && (
+          <>
         {/* ---- The dial ---- */}
         {!setting ? (
           <Card className="mt-3 px-4 py-4 text-[12px] leading-relaxed text-muted">
@@ -295,7 +429,7 @@ export default async function HedgePage() {
               ))}
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              The dial sits at the highest setting that at least two numbers reach, so one bad reading never moves it: {dial.agree} of {dial.read} read {SETTING_LABEL[setting]} or worse. The playbook sets it on Friday&apos;s close; this is the reading as of the last refresh.
+              The dial sits at the highest setting that at least two numbers reach, so one bad reading never moves it: {dial.agree} of {dial.read} read {SETTING_LABEL[live ?? setting]} or worse. The playbook sets it on Friday&apos;s close; this is the reading as of the last refresh.
             </p>
             {dial.gap != null && (
               <p className={`mt-1.5 text-[11px] leading-relaxed ${dial.techOnly ? "text-amber-300" : "text-muted"}`}>
@@ -305,9 +439,14 @@ export default async function HedgePage() {
                   : "Not over 8 (4–6 is normal): insurance is split evenly between QQQ and SMH."}
               </p>
             )}
-            {desk.curveFrom === "options" && (
+            {curveFrom === "options" && (
               <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                The curve uses this month&apos;s and next month&apos;s VIX futures as VIX options price them (Sensa Market), at {desk.vxFront?.toFixed(2)} and {desk.vxNext?.toFixed(2)}.
+                The curve uses this month&apos;s and next month&apos;s VIX futures as VIX options price them (Sensa Market), at {vxFront?.toFixed(2)} and {vxNext?.toFixed(2)}.
+              </p>
+            )}
+            {curveFrom === "hand" && manualVx && (
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                The curve uses the VIX futures entered by hand on {stamp(manualVx.at)}: {manualVx.front.toFixed(2)} and {manualVx.next.toFixed(2)}. A hand entry is used for {MANUAL_VX_DAYS} days; change it under Market data.
               </p>
             )}
             {dial.curveSource === "proxy" && (
@@ -414,6 +553,11 @@ export default async function HedgePage() {
           </>
         )}
 
+          </>
+        )}
+
+        {tab === "hedges" && (
+          <>
         {/* ---- Hedges owned ---- */}
         <SectionTitle>Hedges you own</SectionTitle>
         {flags.map((f) => (
@@ -445,28 +589,63 @@ export default async function HedgePage() {
           Counted as hedges: puts and bought put spreads on QQQ, SMH and the other index funds, and calls or call spreads on VIX. Each row shows the first exit rule that applies today. The ladder is cumulative, and the page cannot see what has already been sold from a lot.
         </p>
 
+          </>
+        )}
+
+        {tab === "brief" && (
+          <>
         {/* ---- Real exposure ---- */}
-        <SectionTitle>Real exposure</SectionTitle>
+        <SectionTitle>Real exposure against the ceiling</SectionTitle>
         <Card className="px-4 py-3">
-          {exposure.pct != null && (
-            <>
-              <div className="mb-1 flex justify-between text-[11px] text-muted">
-                <span>
-                  Acts like <span className={`font-semibold ${exposure.over > 0 ? "text-rose-300" : "text-text"}`}>{pct(exposure.pct)}</span> of the account in stock
-                </span>
-                {exposure.ceiling != null && <span className="tabular">Ceiling {pct(exposure.ceiling)}</span>}
-              </div>
-              <ExposureBar pctNow={exposure.pct} ceiling={exposure.ceiling} over={exposure.over > 0} />
-            </>
-          )}
-          <dl className="mt-3 space-y-1.5 text-[12px]">
-            <Row k="Shares" v={usd(exposure.shares)} />
-            <Row k="LEAPS calls, as stock" v={usd(exposure.leaps)} />
-            <Row k="Sold puts, as stock" v={usd(exposure.soldPuts)} />
-            <Row k="Total" v={<span className="font-semibold">{usd(exposure.total)}</span>} />
+          <div className="flex items-center gap-4">
+            <Donut
+              slices={exposureParts.filter((s) => s.value > 0)}
+              size={132}
+              thickness={18}
+              centerTop={<span className={exposure.over > 0 ? "text-rose-300" : ""}>{exposure.pct != null ? pct(exposure.pct, 1) : "—"}</span>}
+              centerBottom={exposure.addOn !== 0 ? "with leverage" : "of the account"}
+            />
+            <dl className="min-w-0 flex-1 space-y-1.5 text-[11px]">
+              {exposureParts
+                .filter((s) => s.value !== 0)
+                .map((s) => (
+                  <div key={s.label} className="flex items-baseline justify-between gap-2">
+                    <dt className="flex min-w-0 items-center gap-1.5 text-muted">
+                      <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: s.color }} />
+                      <span className="truncate">
+                        {s.label}
+                        {s.note ? ` (${s.note})` : ""}
+                      </span>
+                    </dt>
+                    <dd className="tabular shrink-0 text-right font-medium">
+                      {usd(s.value)} <span className="text-muted">· {share(s.value)}</span>
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+          </div>
+          <dl className="mt-3 space-y-1.5 border-t border-border pt-3 text-[12px]">
+            <Row
+              k="Plain total"
+              v={
+                <>
+                  {usd(exposure.plainTotal)} <span className="text-muted">· {exposure.plainPct != null ? pct(exposure.plainPct, 1) : "—"}</span>
+                </>
+              }
+            />
+            {exposure.addOn !== 0 && (
+              <Row
+                k="Counting leveraged funds at their leverage"
+                v={
+                  <span className="font-semibold">
+                    {usd(exposure.total)} <span className="font-normal text-muted">· {exposure.pct != null ? pct(exposure.pct, 1) : "—"}</span>
+                  </span>
+                }
+              />
+            )}
             {exposure.ceiling != null && (
               <Row
-                k={`Ceiling${zone ? ` (VXN ${zone.range.toLowerCase()}, ${zone.name})` : ""}`}
+                k={`Ceiling${sim ? ` (simulating ${SETTING_LABEL[sim]})` : zone ? ` (VXN ${zone.range.toLowerCase()}, ${zone.name})` : ""}`}
                 v={
                   <>
                     {usd(exposure.ceiling * total)} <span className="text-muted">({pct(exposure.ceiling)})</span>
@@ -497,6 +676,189 @@ export default async function HedgePage() {
           <p className="mt-3 text-[11px] leading-relaxed text-muted">About twenty minutes after Friday&apos;s close, plus one extra look any day VIX or VXN jumps more than 15%.</p>
         </Card>
 
+          </>
+        )}
+
+        {/* ---- Positions & account ---- */}
+        {tab === "positions" && (
+          <>
+            <SectionTitle>Account</SectionTitle>
+            <Card className="px-4 py-3">
+              <dl className="space-y-1.5 text-[12px]">
+                <Row k="Account value" v={usd(total)} />
+                <Row k={manualHigh != null ? "High-water mark, set by hand" : "High-water mark, from the recorded history"} v={usd(high)} />
+                {manualHigh != null && <Row k="Best value in the recorded history" v={usd(recordedHigh)} />}
+                <Row
+                  k="Drawdown"
+                  v={drawdown != null ? <span className={drawdown >= 0.1 ? "text-rose-300" : drawdown >= 0.05 ? "text-amber-300" : ""}>{pct(drawdown, 1)}</span> : "—"}
+                />
+              </dl>
+              {example ? (
+                <p className="mt-3 border-t border-border pt-3 text-[11px] leading-relaxed text-muted">The high-water mark can be set by hand on a real account.</p>
+              ) : (
+                <div className="mt-3 border-t border-border pt-3">
+                  <HighWaterForm account={id} manual={manualHigh} recorded={recordedHigh} />
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                    The drawdown is one of the dial&apos;s four inputs. By default the mark is the best value in the history the bridge has recorded, which starts the day it was installed. If the account peaked before that, enter the true peak here. A new high above your figure still counts.
+                  </p>
+                </div>
+              )}
+            </Card>
+
+            <SectionTitle>What makes up the exposure</SectionTitle>
+            {exposure.items.length === 0 ? (
+              <Card className="px-4 py-4 text-[12px] text-muted">No shares, LEAPS calls or sold puts in this account.</Card>
+            ) : (
+              <Card className="divide-y divide-border">
+                {exposure.items.slice(0, 30).map((it) => (
+                  <div key={`${it.sym}|${it.kind}`} className="flex items-baseline justify-between gap-3 px-4 py-2 text-[12px]">
+                    <span className="min-w-0">
+                      <span className="font-semibold" data-ticker={it.sym}>
+                        {it.sym}
+                      </span>{" "}
+                      <span className="text-muted">
+                        {it.kind}
+                        {it.x !== 1 ? `, counted ${it.x}×` : ""}
+                      </span>
+                    </span>
+                    <span className="tabular shrink-0 text-right">
+                      {usd(it.equiv)} <span className="text-muted">· {share(it.equiv)}</span>
+                    </span>
+                  </div>
+                ))}
+                <div className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[12px] font-semibold">
+                  <span>Total, as stock</span>
+                  <span className="tabular">
+                    {usd(exposure.total)} <span className="font-normal text-muted">· {exposure.pct != null ? pct(exposure.pct, 1) : "—"}</span>
+                  </span>
+                </div>
+              </Card>
+            )}
+            <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
+              Dollars of stock each line behaves like: shares at the latest price, LEAPS calls and sold puts at their delta. Call spreads, put spreads, covered calls and the hedges themselves are not counted.
+              {exposure.items.length > 30 ? ` The ${exposure.items.length - 30} smallest lines are left off the list but are in the total.` : ""}
+            </p>
+          </>
+        )}
+
+        {/* ---- Market data ---- */}
+        {tab === "market" && (
+          <>
+            <SectionTitle>Market data and quotes</SectionTitle>
+            <Card className="px-4 py-3">
+              <dl className="space-y-1.5 text-[12px]">
+                <Row k="VXN" v={vxn != null ? vxn.toFixed(2) : "—"} />
+                <Row k="VIX" v={vix != null ? vix.toFixed(2) : "—"} />
+                <Row k="VXN − VIX gap" v={dial.gap != null ? <span className={dial.techOnly ? "text-amber-300" : ""}>{dial.gap.toFixed(2)}</span> : "—"} />
+                <Row k="3-month VIX" v={vixSnap?.inputs.vix3m != null ? vixSnap.inputs.vix3m.toFixed(2) : "—"} />
+                <Row k="VIX futures, this month" v={vxFront != null ? vxFront.toFixed(2) : "—"} />
+                <Row k="VIX futures, next month" v={vxNext != null ? vxNext.toFixed(2) : "—"} />
+                <Row
+                  k="Futures source"
+                  v={
+                    curveFrom === "hand"
+                      ? "entered by hand"
+                      : curveFrom === "futures"
+                        ? "Schwab quotes"
+                        : curveFrom === "options"
+                          ? "implied by VIX options (Sensa Market)"
+                          : "none; VIX against 3-month VIX stands in"
+                  }
+                />
+                <Row k="Curve reads" v={dial.signals[2].reading} />
+                <Row k="QQQ" v={desk.spots.QQQ != null ? price(desk.spots.QQQ) : "—"} />
+                <Row k="SMH" v={desk.spots.SMH != null ? price(desk.spots.SMH) : "—"} />
+                <Row
+                  k="Fund prices from"
+                  v={desk.spotSource === "bridge" ? "the Schwab bridge" : desk.spotSource === "sensa" ? "Sensa Market" : desk.spotSource === "yahoo" ? "Yahoo Finance" : desk.spotSource === "example" ? "the example data" : "—"}
+                />
+                <Row k="Put chains" v={desk.asOf ? `${desk.chainSource === "sensa" ? "Sensa Market" : "Schwab bridge"}, ${stamp(desk.asOf)}` : "none yet"} />
+                <Row k="Largest rise in VIX or VXN today" v={desk.volJump != null ? <span className={jumped ? "text-rose-300" : ""}>{desk.volJump.toFixed(1)}%</span> : "—"} />
+                <Row
+                  k="Sensa Market"
+                  v={
+                    sensaConnected ? (
+                      "connected"
+                    ) : (
+                      <Link href="/settings" className="text-emerald-300 underline">
+                        connect in Settings
+                      </Link>
+                    )
+                  }
+                />
+              </dl>
+              <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
+                VIX, VXN and 3-month VIX come from the volatility snapshot the bridge refreshes. Refresh quotes at the top re-reads everything, and with Sensa Market connected it fetches fresh chains first.
+              </p>
+            </Card>
+
+            <SectionTitle>VIX futures by hand</SectionTitle>
+            <Card className="px-4 py-3">
+              {example ? (
+                <p className="text-[11px] leading-relaxed text-muted">VIX futures can be entered by hand on a real account.</p>
+              ) : (
+                <>
+                  <VixFuturesForm front={manualVx ? manualVx.front : null} next={manualVx ? manualVx.next : null} />
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                    The curve is one of the dial&apos;s four inputs. If you have this month&apos;s and next month&apos;s VIX futures prices from your broker, enter them here and they are used ahead of every other source for {MANUAL_VX_DAYS} days.
+                    {manualVx ? ` Entered ${stamp(manualVx.at)}.` : ""}
+                  </p>
+                </>
+              )}
+            </Card>
+
+            <Card className="mt-2 px-4 py-3">
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                <SensaTickerLinks symbol="QQQ" pages={["chains", "open-interest", "greeks"]} label="QQQ" />
+                <SensaTickerLinks symbol="SMH" pages={["chains", "open-interest", "greeks"]} label="SMH" />
+                <SensaTickerLinks symbol="VIX" pages={["overview", "chains"]} label="VIX" />
+              </div>
+            </Card>
+          </>
+        )}
+
+        {/* ---- Daily log ---- */}
+        {tab === "log" && (
+          <>
+            <SectionTitle>Daily log</SectionTitle>
+            {log.length === 0 ? (
+              <Card className="px-4 py-4 text-[12px] leading-relaxed text-muted">
+                {example ? "The log is kept on a real account." : "No lines yet. One is written each day the Hedge Desk is opened with a live reading."}
+              </Card>
+            ) : (
+              <Card className="divide-y divide-border">
+                {log.map((l) => {
+                  const was = SETTINGS.find((s) => s === l.setting) ?? null;
+                  return (
+                    <div key={l.date} className="px-4 py-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm font-semibold">{day(l.date)}</span>
+                        {was && <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${SETTING_TONE[was].chip}`}>{SETTING_LABEL[was]}</span>}
+                      </div>
+                      <div className="tabular mt-1 text-[11px] leading-relaxed text-muted">
+                        VXN {l.vxn != null ? l.vxn.toFixed(1) : "—"} · VIX {l.vix != null ? l.vix.toFixed(1) : "—"} · gap {l.gap != null ? l.gap.toFixed(1) : "—"} · curve {l.curve} · drawdown{" "}
+                        {l.drawdown != null ? pct(l.drawdown, 1) : "—"}
+                      </div>
+                      <div className="tabular text-[11px] leading-relaxed text-muted">
+                        Account {usd(l.total)} · spent this quarter {usd(l.spentQuarter)} · hedges paid {usd(l.bookCost)}, worth {usd(l.bookValue)} (
+                        <span className={l.bookValue >= l.bookCost ? "text-emerald-300" : "text-rose-300"}>{signed(l.bookValue - l.bookCost)}</span>) · exposure{" "}
+                        {l.exposure != null ? pct(l.exposure, 1) : "—"}
+                        {l.toSell > 0 ? ` · ${l.toSell} to sell` : ""}
+                      </div>
+                      <LogNote account={id} date={l.date} note={l.note ?? ""} />
+                    </div>
+                  );
+                })}
+              </Card>
+            )}
+            <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
+              The numbers on each line are written for you: the day&apos;s line is replaced every time this page is opened, so what stays is the last look of the day. The note is yours, for what was bought and sold. Days the page was not opened have no line.
+            </p>
+          </>
+        )}
+
+        {tab === "rules" && (
+          <>
         {/* ---- Reference ---- */}
         <SectionTitle>The playbook</SectionTitle>
         <div className="space-y-2">
@@ -640,6 +1002,9 @@ export default async function HedgePage() {
           </Ref>
         </div>
 
+          </>
+        )}
+
         <p className="mt-4 px-1 text-[11px] leading-relaxed text-muted">
           Rules from the client playbook &ldquo;How We Protect the Portfolio&rdquo; (Nov 10, 2026), adapted from Hari P. Krishnan&apos;s The Second Leg Down. Not investment advice. Prices here are estimates until your broker quotes them, and this page places no trades.
         </p>
@@ -693,8 +1058,7 @@ function Meter({ label, used, cap, note }: { label: string; used: number; cap: n
     </div>
   );
 }
-
-function ExposureBar({ pctNow, ceiling, over }: { pctNow: number; ceiling: number | null; over: boolean }) {
+| null; over: boolean }) {
   // The bar runs to 100% of the account, or further when exposure is past it.
   const scale = Math.max(1, pctNow, ceiling ?? 0) * 1.05;
   return (

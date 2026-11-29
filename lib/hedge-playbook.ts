@@ -513,12 +513,25 @@ export const SOLD_PUT_EQUIV = 0.3; // a sold put with no delta counts as 30% of 
 export const LEAPS_EQUIV = 0.75; // a LEAPS call with no delta counts as 75%
 export const PUT_SPREAD_PER = 45_000; // stock-equivalent from sold puts that one QQQ put spread covers
 
+export interface ExposureItem {
+  sym: string;
+  kind: "shares" | "leaps" | "sold puts";
+  equiv: number; // stock-equivalent dollars
+  x: number; // leverage applied to shares; 1 otherwise
+}
+
 export interface Exposure {
-  shares: number;
+  shares: number; // shares at their leverage
+  sharesPlain: number; // shares at face value
+  addOn: number; // what leverage adds on top (negative for inverse funds)
   leaps: number;
   soldPuts: number;
-  total: number;
-  pct: number | null; // of the account
+  total: number; // counting leveraged funds at their leverage
+  plainTotal: number; // counting every share at face value
+  pct: number | null; // total, as a share of the account
+  plainPct: number | null;
+  items: ExposureItem[]; // per symbol and kind, largest first
+| null; // of the account
   ceiling: number | null;
   over: number; // $ above the ceiling, 0 when under
   leveraged: { sym: string; x: number }[];
@@ -533,31 +546,54 @@ const usableDelta = (d: number | null | undefined, fallback: number) => (d != nu
  *  and the sold puts act like. The hedges themselves are not netted off. */
 export function realExposure(data: AccountData, ceiling: number | null, lots: HedgeLot[]): Exposure {
   const leveraged: { sym: string; x: number }[] = [];
+  const byKey = new Map<string, ExposureItem>();
+  const add = (sym: string, kind: ExposureItem["kind"], equiv: number, x = 1) => {
+    const k = `${sym}|${kind}`;
+    const cur = byKey.get(k);
+    if (cur) cur.equiv += equiv;
+    else byKey.set(k, { sym, kind, equiv, x });
+  };
   let shares = 0;
+  let sharesPlain = 0;
   for (const e of data.equities) {
     if (isCashEquivalent(e.symbol)) continue;
     const sym = e.symbol.toUpperCase();
     const x = LEVERAGE[sym] ?? 1;
     if (x !== 1 && !leveraged.some((l) => l.sym === sym)) leveraged.push({ sym, x });
+    sharesPlain += e.qty * e.price;
     shares += e.qty * e.price * x;
+    add(sym, "shares", e.qty * e.price * x, x);
   }
   let leaps = 0;
   let soldPuts = 0;
   for (const o of data.options) {
     const spot = o.underlyingPrice ?? o.strike;
-    if (o.kind === "leap-call" && o.side === "long") leaps += usableDelta(o.delta, LEAPS_EQUIV) * 100 * spot * o.qty;
-    else if (o.kind === "csp" && o.side === "short") soldPuts += usableDelta(o.delta, SOLD_PUT_EQUIV) * 100 * spot * o.qty;
+    if (o.kind === "leap-call" && o.side === "long") {
+      const equiv = usableDelta(o.delta, LEAPS_EQUIV) * 100 * spot * o.qty;
+      leaps += equiv;
+      add(o.symbol.toUpperCase(), "leaps", equiv);
+    } else if (o.kind === "csp" && o.side === "short") {
+      const equiv = usableDelta(o.delta, SOLD_PUT_EQUIV) * 100 * spot * o.qty;
+      soldPuts += equiv;
+      add(o.symbol.toUpperCase(), "sold puts", equiv);
+    }
   }
   const total = shares + leaps + soldPuts;
+  const plainTotal = sharesPlain + leaps + soldPuts;
   const value = data.summary.totalValue;
   const pct = value > 0 ? total / value : null;
   const over = ceiling != null && value > 0 ? Math.max(0, total - ceiling * value) : 0;
   return {
     shares,
+    sharesPlain,
+    addOn: shares - sharesPlain,
     leaps,
     soldPuts,
     total,
+    plainTotal,
     pct,
+    plainPct: value > 0 ? plainTotal / value : null,
+    items: [...byKey.values()].sort((a, b) => Math.abs(b.equiv) - Math.abs(a.equiv)),
     ceiling,
     over,
     leveraged,
