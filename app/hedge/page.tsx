@@ -1,0 +1,780 @@
+// The Hedge Desk: the hedge playbook read against the selected account.
+//
+// Top to bottom it follows the playbook's own Friday routine: set the dial from
+// four numbers, see what this round may spend and what it buys, run the cash-in
+// ladder over the hedges already owned, check real exposure against its ceiling,
+// then tick the routine off. The reference sections underneath are the playbook's
+// tables, restated. Read-only: nothing here places or gates a trade.
+import type { ReactNode } from "react";
+import { Card, PageHeader, SectionTitle } from "@/components/ui";
+import { ShowAmounts } from "@/components/privacy";
+import { AccountSwitcher } from "@/components/AccountSwitcher";
+import { DataRefresh } from "@/components/DataRefresh";
+import { HedgeChecklist, type RoutineStep } from "@/components/HedgeChecklist";
+import { SensaTickerLinks } from "@/components/SensaLinks";
+import { getSnapshot } from "@/lib/snapshot";
+import { getSelectedAccount } from "@/lib/account";
+import { getVixSnapshot } from "@/lib/vix-data";
+import { appFeed } from "@/lib/refresh-status";
+import { getClosedLeaps } from "@/lib/leaps-closed";
+import { getClosedSpreads } from "@/lib/spreads-closed";
+import { getHedgeDesk } from "@/lib/hedge-desk";
+import { fmtMoney } from "@/lib/calc";
+import {
+  BOOK_CAP,
+  BUDGET,
+  CATCH_UP,
+  CLIPS,
+  SETTINGS,
+  SETTING_DOES,
+  SETTING_LABEL,
+  SETTING_TONE,
+  VXN_ZONES,
+  YEARLY_CAP,
+  bookFlags,
+  exposureCeiling,
+  hedgeBook,
+  hedgeBudget,
+  hedgePlan,
+  hedgeSpend,
+  readDial,
+  realExposure,
+  vxnZone,
+  type HedgeLot,
+  type HedgeSetting,
+  type LadderTone,
+  type PlanLine,
+} from "@/lib/hedge-playbook";
+
+export const dynamic = "force-dynamic";
+
+const usd = (n: number) => fmtMoney(Math.round(n));
+const signed = (n: number) => `${n < 0 ? "−" : "+"}${fmtMoney(Math.abs(Math.round(n)))}`;
+const pct = (n: number, digits = 0) => `${(n * 100).toFixed(digits)}%`;
+const price = (n: number) => `$${n.toFixed(2)}`;
+
+function day(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+function stamp(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
+}
+
+const LADDER_TONE: Record<LadderTone, string> = {
+  sell: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+  roll: "bg-sky-500/15 text-sky-300 ring-sky-500/30",
+  expire: "bg-surface-2 text-muted ring-border",
+  hold: "bg-surface-2 text-muted ring-border",
+};
+
+// ---- The playbook's tables, restated ---------------------------------------
+const BUYS_PER_100K: Record<HedgeSetting, string> = {
+  calm: "2 QQQ puts, 90 days out, 12% below the market",
+  uneasy: "1 QQQ put spread 45 days out, 1 far put and 2 VIX call spreads",
+  stressed: "1 put spread, or 1 crisis spread 10% / 20% below the market",
+  crisis: "A 1–2 week floor put at most",
+};
+
+const WHAT_WE_BUY: { setting: HedgeSetting; main: string; crash: string; skip: string; when: string }[] = [
+  {
+    setting: "calm",
+    main: "QQQ puts 2–3 months out, 10–12% below the market. The same on SMH, 15–18% below.",
+    crash: "A VIX call spread while VIX futures are under 19.",
+    skip: "QQQ put over 1.4% of QQQ's price. SMH put over 2.8% of SMH's price. VIX spread over $1.50.",
+    when: "A third of the budget on each of three Fridays. Extra any week VIX closes under 15.",
+  },
+  {
+    setting: "uneasy",
+    main: "QQQ put spreads 6–8 weeks out: buy a put 1% below the market, sell one 7% below. On SMH, buy 1% below and sell 10% below.",
+    crash: "One far QQQ put plus a VIX call spread, while the VXN − VIX gap is under 8.",
+    skip: "QQQ spread over 2.1% of QQQ's price. SMH spread over 4.2% of SMH's price. VIX spread over $2.25.",
+    when: "Two halves, 2–3 days apart. Never on a day VIX jumps 15% or more.",
+  },
+  {
+    setting: "stressed",
+    main: "Keep the put spreads already on and the last 40% of the far puts bought in Calm. New money only into a crisis spread, 6–10 weeks out: buy a put 10% below, sell one 20% below.",
+    crash: "A VIX call spread only while VIX futures are under 27. Sell 30% of any far put, or half of any VIX spread, that has doubled.",
+    skip: "Any spread over $16. Crisis spread over 0.8% of QQQ's price, or 1.6% of SMH's.",
+    when: "On down days, in small pieces.",
+  },
+  {
+    setting: "crisis",
+    main: "Nothing new.",
+    crash: "A 1–2 week put 3–5% below the market, as a floor while the other hedges are being sold.",
+    skip: "Weekly put over 1% of the price.",
+    when: "Sell hedges into the spike. New cash goes to work per the cash sheet.",
+  },
+];
+
+const DESK_NUMBERS: [string, string][] = [
+  ["Exit: put spread", "Sell half when it is worth 2× what it cost. Sell all at 80% of its width, or when VIX closes at 40 or above."],
+  ["Exit: far put", "Sell 30% at 2× cost and 30% at 4×. The last 40% is the emergency clip: it is not sold until VIX has reached 40, and from there the exit is a judgment call. If VIX never gets there, roll it at 30 days to expiry. The dial reaching Crisis does not by itself sell the clip."],
+  ["Exit: VIX call spread", "Sell half at 2× cost. Sell all at VIX 40 or above. Always out by the Friday before its settlement Wednesday."],
+  ["Account-based exits", "Hedges up 2.5% of the account: sell half of each spread. Hedges have covered a quarter of the loss: sell half of the book, keep half."],
+  ["Roll", "A spread or put that is paying with 10 days to expiry is rolled to a similar one further out. One that is near worthless is left to expire."],
+  ["QQQ / SMH split", "Half and half by dollars. 60% SMH and 40% QQQ when the VXN − VIX gap is over 8. SMH insurance costs about twice QQQ's, so SMH gets spreads."],
+  ["Clip timing", "Two halves 2–3 days apart (Calm: thirds on three Fridays; Stressed: small pieces on down days). Never on a day VIX or VXN is up more than 15%. Work orders from 7:00 a.m. Pacific, not at the open."],
+  ["Limit prices", "Buy at the mid plus a third of the bid-ask spread. Sell at the mid minus a third. Never chase."],
+  ["After a sale", "Half of every profit funds the next round; half stays in cash as protection already collected. It is not spent the same week on more insurance at panic prices. Buy again only on a new low, or when the dial moves back to Calm or Uneasy."],
+  ["Stock-equivalents", "A sold put counts as about 30% of the stock (its delta when known). A LEAPS call counts as about 75%. A leveraged fund counts at its leverage."],
+  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge spend: 5% of the account a year, a hard stop until January. Premium at risk in the whole hedge book: 3% of the account at any time."],
+];
+
+const WHEEL_RULES: string[] = [
+  "A cash-secured put is a promise to buy stock. Assigned in a crash, 30% of a stock becomes 100% of it overnight. In Stressed and Crisis every new put sold is paired with a hedge that is already in profit.",
+  "The LEAPS are not hedged. As the market falls a LEAPS call acts like less and less stock, so it shrinks its own risk. The shares and the sold puts are what get hedged.",
+  "Hedges are sized to real exposure, not to the share invested. Roughly, every extra $45,000 of stock-equivalent taken on through sold puts needs one more QQQ put spread.",
+];
+
+const GO_WRONG: [string, string, string][] = [
+  ["Slow bleed, no panic", "The market drifts down 12% over four months and VXN never gets above 30. The far puts expire worthless three rounds running.", "Uneasy moves half the money into put spreads, which pay on a slow grind. The yearly cap stops the bleed."],
+  ["Chips crash, the index yawns", "SMH down 20%, QQQ down 5%, VIX at 24.", "Half the hedges are always on SMH. VIX products stay small and are switched off when the fear is tech-only."],
+  ["Crash, then a V-shaped bounce", "Down 10% in a week, back to down 3% by expiry.", "The fast hedges are sold at the first full trigger. They are never held to expiry."],
+  ["Paying up after the first drop", "Buying puts at panic prices because it finally feels necessary.", "The skip lines are hard numbers, and Stressed only allows spreads."],
+  ["Far puts bleed in a calm year", "Four quarters of 90-day puts expire with nothing to show.", "They are bought only while VXN is under 22 and kept to about $500–$700 per $100,000 a quarter. That is the price of never being uninsured."],
+  ["No fair price on the way out", "Far puts quoted very wide on the day they need selling.", "Sell in thirds through the day, never at the open."],
+  ["Getting lazy after a win", "Skipping the Calm restock because the last hedge paid.", "Half the profit is already set aside for the next round, and the Friday routine runs regardless."],
+];
+
+const WORDS: [string, string][] = [
+  ["Put", "A contract that pays if a stock or fund falls below a set price (the strike) by a set date. One contract covers 100 shares."],
+  ["Put spread", "Buying one put and selling another at a lower strike. Cheaper than a plain put, with the payout capped at the gap between the strikes."],
+  ["Crisis spread", "A put spread set far below the market: buy 10% below, sell 20% below. Cheap crash cover that cannot lose more than it costs."],
+  ["VIX", "The fear gauge for the S&P 500: the swing the market expects over the next 30 days."],
+  ["VXN", "The same gauge for the Nasdaq-100. It normally runs 4–6 points above VIX."],
+  ["VXN − VIX gap", "VXN minus VIX. Over 8 points means the fear is in tech specifically."],
+  ["VIX futures curve", "Where VIX is priced next month against this month. Normally later months are higher; this month priced above next month means trouble is expected soon."],
+  ["VIX call spread", "A capped bet that VIX will rise. It pays when the whole market panics and may not pay in a tech-only selloff."],
+  ["Real exposure", "Shares, plus what the LEAPS calls and the sold puts behave like in stock terms, as a share of the account."],
+  ["Drawdown", "How far the account is below its best value."],
+  ["Cash in", "Sell a hedge that has gone up and keep the profit."],
+  ["Roll", "Close an option that is about to expire and open a similar one further out."],
+  ["Skip line", "The price above which that hedge is not bought this round."],
+];
+
+export default async function HedgePage() {
+  const feed = await appFeed();
+  const snap = await getSnapshot();
+  const example = snap.meta.source === "example";
+  const { id, data } = await getSelectedAccount(snap);
+  const vixSnap = getVixSnapshot(example);
+  const desk = await getHedgeDesk(example);
+  const [closedLongs, closedSpreads] = await Promise.all([getClosedLeaps(), getClosedSpreads()]);
+  const today = new Date();
+
+  const vix = vixSnap?.inputs.vix ?? null;
+  const vxn = vixSnap?.inputs.vxn ?? null;
+  const total = data.summary.totalValue;
+  // Best value on record: the snapshot's value history and today.
+  const high = Math.max(total, ...data.valueHistory.map((p) => p.value).filter((v) => Number.isFinite(v)));
+  const drawdown = high > 0 ? Math.max(0, (high - total) / high) : null;
+
+  const dial = readDial({ vxn, vix, vxFront: desk.vxFront, vxNext: desk.vxNext, vix3m: vixSnap?.inputs.vix3m ?? null, drawdown });
+  const setting = dial.setting;
+  const lots = hedgeBook(data, vix, today);
+  const spend = hedgeSpend(lots, closedLongs.closed, closedSpreads.closed, today);
+  const zone = vxnZone(vxn);
+  const exposure = realExposure(data, exposureCeiling(vxn, setting), lots);
+  const flags = bookFlags(lots, total, high);
+  const budget = setting ? hedgeBudget(setting, total, lots, spend) : null;
+  const plan = setting && budget ? hedgePlan({ setting, spots: desk.spots, chains: desk.chains, gap: dial.gap, vixFuture: desk.vxFront, clip: budget.clip, today }) : null;
+  const jumped = desk.volJump != null && desk.volJump >= 15;
+  const toSell = lots.filter((l) => l.action.tone === "sell").length;
+  const toRoll = lots.filter((l) => l.action.tone === "roll").length;
+
+  const routine: RoutineStep[] = [
+    {
+      id: "numbers",
+      text: "Write down VXN, VIX, the gap between them, this month's and next month's VIX futures, and the account against its best value.",
+      now: `VXN ${vxn != null ? vxn.toFixed(1) : "—"} · VIX ${vix != null ? vix.toFixed(1) : "—"} · gap ${dial.gap != null ? dial.gap.toFixed(1) : "—"} · curve: ${dial.signals[2].reading} · account ${dial.signals[3].reading}`,
+    },
+    {
+      id: "dial",
+      text: "Set the dial. At least two of the four numbers must agree to move it. Note whether the VXN − VIX gap is over 8.",
+      now: setting ? `${SETTING_LABEL[setting]}: ${dial.agree} of ${dial.read} numbers read ${SETTING_LABEL[setting]} or worse. Gap ${dial.techOnly ? "over" : "not over"} 8.` : "No reading yet.",
+    },
+    {
+      id: "exposure",
+      text: "Add up real exposure (shares, LEAPS, sold puts) and check it against the ceiling for the setting.",
+      now:
+        exposure.pct != null && exposure.ceiling != null
+          ? `${pct(exposure.pct)} of the account against a ${pct(exposure.ceiling)} ceiling${exposure.over > 0 ? `: over by ${usd(exposure.over)}` : ""}.`
+          : undefined,
+    },
+    {
+      id: "ladder",
+      text: "Run the cash-in ladder on every hedge owned.",
+      now: lots.length === 0 ? "No hedges on." : `${lots.length} hedge${lots.length === 1 ? "" : "s"}: ${toSell} to sell, ${toRoll} to roll.`,
+    },
+    {
+      id: "spend",
+      text: "Check this quarter's spending against the dollar table and the yearly cap.",
+      now: budget ? `${usd(budget.spentQuarter)} of ${usd(budget.quarterHi)} this quarter; ${usd(budget.spentYear)} of ${usd(budget.yearlyCap)} this year.` : undefined,
+    },
+    {
+      id: "buy",
+      text: "If the setting allows new buying, price the standard hedge. If it is under the skip line, buy half, and the other half 2–3 days later.",
+      now: budget ? (budget.room <= 0 ? `Nothing to buy: ${budget.limitedBy ?? "no room left"}.` : `Up to ${usd(budget.clip)} for this piece.`) : undefined,
+    },
+    { id: "log", text: "One line in the log: setting, spend, what was bought, what was sold, hedge profit or loss, drawdown." },
+  ];
+
+  return (
+    <main className="px-4">
+      <ShowAmounts>
+        <PageHeader
+          title="Hedge Desk"
+          subtitle={
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <AccountSwitcher accounts={snap.accounts} selectedId={id} />
+              <span>· {setting ? `dial at ${SETTING_LABEL[setting]}` : "no reading"}</span>
+              <DataRefresh status={feed} />
+            </span>
+          }
+        />
+
+        {/* ---- The dial ---- */}
+        {!setting ? (
+          <Card className="mt-3 px-4 py-4 text-[12px] leading-relaxed text-muted">
+            No VXN or VIX reading yet, so the dial cannot be set. It reads from the same volatility snapshot as the VIX/VXN page; run the data bridge to refresh it.
+          </Card>
+        ) : (
+          <Card className="mt-3 px-4 py-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-muted">The hedge dial</div>
+                <div className={`text-2xl font-bold leading-tight ${SETTING_TONE[setting].text}`}>{SETTING_LABEL[setting]}</div>
+              </div>
+              <span className={`mt-1 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${SETTING_TONE[setting].chip}`}>{SETTING_DOES[setting].tag}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-4 gap-1">
+              {SETTINGS.map((k, n) => (
+                <div
+                  key={k}
+                  className={`rounded-lg px-1 py-1.5 text-center text-[10px] font-semibold ring-1 ring-inset ${
+                    k === setting ? `${SETTING_TONE[k].box} ${SETTING_TONE[k].text}` : "bg-surface-2 text-muted ring-border"
+                  }`}
+                >
+                  {n + 1} · {SETTING_LABEL[k]}
+                </div>
+              ))}
+            </div>
+            <ul className="mt-3 space-y-1 text-[12px] leading-relaxed">
+              {SETTING_DOES[setting].lines.map((l) => (
+                <li key={l} className="flex gap-2">
+                  <span className={`mt-1.5 h-1 w-1 shrink-0 rounded-full ${SETTING_TONE[setting].bar}`} />
+                  <span>{l}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-3 divide-y divide-border border-t border-border">
+              {dial.signals.map((s) => (
+                <div key={s.key} className="flex items-center justify-between gap-3 py-1.5">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">{s.label}</div>
+                    <div className="text-[10px] leading-snug text-muted">{s.sub}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular text-right text-xs font-semibold">{s.reading}</span>
+                    {s.setting ? (
+                      <span className={`w-[58px] rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold ring-1 ring-inset ${SETTING_TONE[s.setting].chip}`}>{SETTING_LABEL[s.setting]}</span>
+                    ) : (
+                      <span className="w-[58px] text-center text-[10px] text-muted">—</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              The dial sits at the highest setting that at least two numbers reach, so one bad reading never moves it: {dial.agree} of {dial.read} read {SETTING_LABEL[setting]} or worse. The playbook sets it on Friday&apos;s close; this is the reading as of the last refresh.
+            </p>
+            {dial.gap != null && (
+              <p className={`mt-1.5 text-[11px] leading-relaxed ${dial.techOnly ? "text-amber-300" : "text-muted"}`}>
+                VXN − VIX gap {dial.gap.toFixed(1)}.{" "}
+                {dial.techOnly
+                  ? "Over 8, so the fear is in tech: insurance goes 60% to SMH and 40% to QQQ, and VIX hedges are left off."
+                  : "Not over 8 (4–6 is normal): insurance is split evenly between QQQ and SMH."}
+              </p>
+            )}
+            {dial.curveSource === "proxy" && (
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                VIX futures are not in the data yet, so the curve is read from VIX against 3-month VIX. That stand-in runs steeper than the futures in calm markets.
+              </p>
+            )}
+          </Card>
+        )}
+
+        {/* ---- This round ---- */}
+        {setting && budget && plan && (
+          <>
+            <SectionTitle>This round</SectionTitle>
+            {jumped && (
+              <Card className="mb-2 bg-rose-500/5 px-4 py-3 text-[12px] leading-relaxed text-rose-200 ring-1 ring-inset ring-rose-500/25">
+                VIX or VXN is up {desk.volJump!.toFixed(0)}% today. Nothing is bought on a day either jumps more than 15%.
+              </Card>
+            )}
+            <Card className="px-4 py-3">
+              <dl className="space-y-1.5 text-[12px]">
+                <Row
+                  k={`${SETTING_LABEL[setting]} budget, this quarter`}
+                  v={
+                    <>
+                      {usd(budget.quarterLo)}–{usd(budget.quarterHi)}{" "}
+                      <span className="text-muted">
+                        ({pct(BUDGET[setting].lo, 1)}–{pct(budget.catchUp ? CATCH_UP : BUDGET[setting].hi, 1)})
+                      </span>
+                    </>
+                  }
+                />
+                <Row k="Spent on hedges this quarter" v={usd(budget.spentQuarter)} />
+                <Row
+                  k="Room left this quarter"
+                  v={<span className={budget.room > 0 ? "text-emerald-300" : "text-amber-300"}>{usd(budget.room)}</span>}
+                />
+                {budget.room > 0 && <Row k={`One piece (${budget.clips === 1 ? "all at once" : `1 of ${budget.clips}`})`} v={usd(budget.clip)} />}
+              </dl>
+              {budget.catchUp && (
+                <p className="mt-2 text-[11px] leading-relaxed text-amber-300">
+                  Catch-up budget: the dial is at Stressed and the hedges owned are worth less than 1% of the account, so this quarter may spend up to {pct(CATCH_UP)} instead of {pct(BUDGET.stressed.hi)}.
+                </p>
+              )}
+              {budget.limitedBy && (
+                <p className="mt-2 text-[11px] leading-relaxed text-amber-300">
+                  {budget.room > 0 ? "Held down by " : "Nothing to buy: "}
+                  {budget.limitedBy}.
+                </p>
+              )}
+              <p className="mt-2 text-[11px] leading-relaxed text-muted">How it is spent: {CLIPS[setting].how}.</p>
+
+              <div className="mt-3 space-y-2 border-t border-border pt-3">
+                <Meter label="This year" used={budget.spentYear} cap={budget.yearlyCap} note={`${pct(YEARLY_CAP)} of the account, a hard stop until January`} />
+                <Meter label="Premium at risk in the hedge book" used={budget.bookCost} cap={budget.bookCap} note={`${pct(BOOK_CAP)} of the account at any time`} />
+              </div>
+              {spend.realizedYear !== 0 && (
+                <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                  Hedges closed this year: <span className={spend.realizedYear > 0 ? "text-emerald-300" : "text-rose-300"}>{signed(spend.realizedYear)}</span>.
+                  {spend.realizedYear > 0 ? ` Half of every win, ${usd(spend.realizedYear / 2)} here, funds the next round; the rest stays in cash.` : ""}
+                </p>
+              )}
+              {spend.undated > 0 && (
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                  {spend.undated} open hedge{spend.undated === 1 ? " has" : "s have"} no open date in the data; counted in this year&apos;s spend, not this quarter&apos;s.
+                </p>
+              )}
+            </Card>
+
+            <div className="mt-2 space-y-2">
+              {plan.lines.map((l) => (
+                <PlanCard key={l.key} line={l} spot={l.sym === "VIX" ? null : desk.spots[l.sym]} canBuy={budget.room > 0 && !jumped} />
+              ))}
+            </div>
+            <Card className="mt-2 px-4 py-3">
+              <ul className="space-y-1.5 text-[11px] leading-relaxed text-muted">
+                <li className="flex gap-2">
+                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted" />
+                  <span>
+                    Split by dollars: {pct(1 - plan.smhShare)} QQQ, {pct(plan.smhShare)} SMH. The crash hedge comes out of the same budget, not on top of it.
+                  </span>
+                </li>
+                {plan.notes.map((n) => (
+                  <li key={n} className="flex gap-2">
+                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted" />
+                    <span>{n}</span>
+                  </li>
+                ))}
+                <li className="flex gap-2">
+                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted" />
+                  <span>
+                    {desk.asOf
+                      ? `Contracts are priced from the bridge's QQQ and SMH chains as of ${stamp(desk.asOf)}, at the mid plus a third of the bid-ask spread. Check the live quote before placing anything.`
+                      : "The bridge is not carrying the QQQ and SMH put chains yet, so strikes and skip lines are worked from the fund prices alone. Compare the skip line with your broker's quote."}
+                  </span>
+                </li>
+              </ul>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+                <SensaTickerLinks symbol="QQQ" pages={["chains", "open-interest"]} label="QQQ" />
+                <SensaTickerLinks symbol="SMH" pages={["chains", "open-interest"]} label="SMH" />
+              </div>
+            </Card>
+          </>
+        )}
+
+        {/* ---- Hedges owned ---- */}
+        <SectionTitle>Hedges you own</SectionTitle>
+        {flags.map((f) => (
+          <Card key={f} className="mb-2 bg-emerald-500/5 px-4 py-3 text-[12px] leading-relaxed text-emerald-200 ring-1 ring-inset ring-emerald-500/25">
+            {f}
+          </Card>
+        ))}
+        {lots.length === 0 ? (
+          <Card className="px-4 py-4 text-[12px] leading-relaxed text-muted">
+            No index puts, put spreads or VIX call spreads in this account.
+            {setting === "stressed" || setting === "crisis" ? " The Stressed budget assumes hedges bought in Calm are already on; with none, the catch-up budget is what applies." : " Calm and Uneasy are when the playbook buys them."}
+          </Card>
+        ) : (
+          <Card className="divide-y divide-border">
+            {lots.map((l) => (
+              <LotRow key={l.id} lot={l} />
+            ))}
+            {budget && (
+              <div className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[11px] text-muted">
+                <span>Whole book</span>
+                <span className="tabular text-right">
+                  paid {usd(budget.bookCost)} · worth {usd(budget.bookValue)} · <span className={budget.bookValue >= budget.bookCost ? "text-emerald-300" : "text-rose-300"}>{signed(budget.bookValue - budget.bookCost)}</span>
+                </span>
+              </div>
+            )}
+          </Card>
+        )}
+        <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
+          Counted as hedges: puts and bought put spreads on QQQ, SMH and the other index funds, and calls or call spreads on VIX. Each row shows the first exit rule that applies today. The ladder is cumulative, and the page cannot see what has already been sold from a lot.
+        </p>
+
+        {/* ---- Real exposure ---- */}
+        <SectionTitle>Real exposure</SectionTitle>
+        <Card className="px-4 py-3">
+          {exposure.pct != null && (
+            <>
+              <div className="mb-1 flex justify-between text-[11px] text-muted">
+                <span>
+                  Acts like <span className={`font-semibold ${exposure.over > 0 ? "text-rose-300" : "text-text"}`}>{pct(exposure.pct)}</span> of the account in stock
+                </span>
+                {exposure.ceiling != null && <span className="tabular">Ceiling {pct(exposure.ceiling)}</span>}
+              </div>
+              <ExposureBar pctNow={exposure.pct} ceiling={exposure.ceiling} over={exposure.over > 0} />
+            </>
+          )}
+          <dl className="mt-3 space-y-1.5 text-[12px]">
+            <Row k="Shares" v={usd(exposure.shares)} />
+            <Row k="LEAPS calls, as stock" v={usd(exposure.leaps)} />
+            <Row k="Sold puts, as stock" v={usd(exposure.soldPuts)} />
+            <Row k="Total" v={<span className="font-semibold">{usd(exposure.total)}</span>} />
+            {exposure.ceiling != null && (
+              <Row
+                k={`Ceiling${zone ? ` (VXN ${zone.range.toLowerCase()}, ${zone.name})` : ""}`}
+                v={
+                  <>
+                    {usd(exposure.ceiling * total)} <span className="text-muted">({pct(exposure.ceiling)})</span>
+                  </>
+                }
+              />
+            )}
+            {exposure.ceiling != null && (
+              <Row
+                k={exposure.over > 0 ? "Over the ceiling by" : "Under the ceiling by"}
+                v={<span className={exposure.over > 0 ? "text-rose-300" : "text-emerald-300"}>{usd(exposure.over > 0 ? exposure.over : exposure.ceiling * total - exposure.total)}</span>}
+              />
+            )}
+          </dl>
+          <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
+            The sold puts act like {usd(exposure.soldPuts)} of stock. At one QQQ put spread per $45,000, that calls for about {exposure.spreadsNeeded} put spread{exposure.spreadsNeeded === 1 ? "" : "s"}; {exposure.spreadsHeld} {exposure.spreadsHeld === 1 ? "is" : "are"} on.
+          </p>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+            A sold put counts at its delta (30% of the stock when the data has none) and a LEAPS call at its delta (75% without one). The hedges themselves are not netted off, and crypto is left out.
+            {exposure.leveraged.length > 0 ? ` Counted at their leverage: ${exposure.leveraged.map((l) => `${l.sym} ${l.x}×`).join(", ")}.` : ""}
+          </p>
+        </Card>
+
+        {/* ---- The Friday routine ---- */}
+        <SectionTitle>The Friday routine</SectionTitle>
+        <Card className="px-4 py-3">
+          <HedgeChecklist steps={routine} accountKey={id} />
+          <p className="mt-3 text-[11px] leading-relaxed text-muted">About twenty minutes after Friday&apos;s close, plus one extra look any day VIX or VXN jumps more than 15%.</p>
+        </Card>
+
+        {/* ---- Reference ---- */}
+        <SectionTitle>The playbook</SectionTitle>
+        <div className="space-y-2">
+          <Ref title="The four settings">
+            <div className="grid grid-cols-[1fr_repeat(4,minmax(0,1fr))] gap-1 text-[10px] leading-snug">
+              <div />
+              {SETTINGS.map((k) => (
+                <div key={k} className={`rounded px-1 py-1 text-center font-semibold ${SETTING_TONE[k].text}`}>
+                  {SETTING_LABEL[k]}
+                </div>
+              ))}
+              {dial.signals.map((s) => (
+                <div key={s.key} className="contents">
+                  <div className="py-1 font-medium text-text">{s.label}</div>
+                  {SETTINGS.map((k) => (
+                    <div key={k} className={`rounded px-1 py-1 text-center ${s.setting === k ? `ring-1 ring-inset ${SETTING_TONE[k].box} ${SETTING_TONE[k].text}` : "bg-surface-2"}`}>
+                      {s.bands[k]}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <p className="mt-2">
+              The VXN lines are the cash-allocation sheet&apos;s own, with one exception: Calm runs up to 22, not 19, because VXN can sit above 19 even at a record high and a 19 line would never let the Calm buying start.
+            </p>
+            <div className="mt-2 space-y-1.5">
+              {SETTINGS.map((k) => (
+                <div key={k}>
+                  <span className={`font-semibold ${SETTING_TONE[k].text}`}>{SETTING_LABEL[k]}.</span> {SETTING_DOES[k].lines.join(". ")}.
+                </div>
+              ))}
+            </div>
+          </Ref>
+
+          <Ref title="How much we spend">
+            <p>
+              About 5% of the account a year, spent in quarterly pieces that are larger when insurance is cheap and smaller when it is expensive. In a normal year part of that comes back from hedges that are cashed in.
+            </p>
+            <div className="mt-2 divide-y divide-border">
+              {SETTINGS.map((k) => (
+                <div key={k} className="py-1.5">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className={`font-semibold ${SETTING_TONE[k].text}`}>{SETTING_LABEL[k]}</span>
+                    <span className="tabular text-text">
+                      {usd(BUDGET[k].lo * total)}–{usd(BUDGET[k].hi * total)} a quarter{k === "stressed" ? `, up to ${usd(CATCH_UP * total)} as catch-up` : ""}
+                    </span>
+                  </div>
+                  <div className="text-[11px]">Per $100,000 that buys roughly: {BUYS_PER_100K[k]}.</div>
+                </div>
+              ))}
+              <div className="flex items-baseline justify-between gap-3 py-1.5">
+                <span className="font-semibold text-text">Yearly cap</span>
+                <span className="tabular text-text">{usd(YEARLY_CAP * total)}</span>
+              </div>
+            </div>
+            <ul className="mt-2 list-disc space-y-1 pl-4">
+              <li>The yearly cap is a hard stop. When it is spent there is no more buying until January.</li>
+              <li>Spend most when it is cheap. The same 90-day put costs nearly twice as much in Stressed as in Calm.</li>
+              <li>Every position is a bought put or a spread, so the most the hedge book can lose is the premium paid, and that is kept to 3% of the account.</li>
+              <li>Half of every win goes back into the next round. Half goes to cash.</li>
+              <li>Never chase. If the standard hedge costs more than its skip line, the round is skipped.</li>
+              <li>Catch-up: in Stressed with hedges worth under 1% of the account, the quarter may spend up to 2%. The yearly cap and the 3% limit still apply.</li>
+            </ul>
+          </Ref>
+
+          <Ref title="What we buy in each setting">
+            <div className="space-y-3">
+              {WHAT_WE_BUY.map((w) => (
+                <div key={w.setting}>
+                  <div className={`font-semibold ${SETTING_TONE[w.setting].text}`}>{SETTING_LABEL[w.setting]}</div>
+                  <dl className="mt-1 space-y-1">
+                    <Def k="Main hedge" v={w.main} />
+                    <Def k="Crash hedge" v={w.crash} />
+                    <Def k="Skip it if" v={w.skip} />
+                    <Def k="When" v={w.when} />
+                  </dl>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3">
+              The crash layer is deliberately simple: far puts bought in Calm while they are cheap, rolled each quarter and never fully sold. No ratio trades, and nothing that can lose more than it costs.
+            </p>
+          </Ref>
+
+          <Ref title="Exits and the numbers the desk runs on">
+            <dl className="space-y-2">
+              {DESK_NUMBERS.map(([k, v]) => (
+                <Def key={k} k={k} v={v} />
+              ))}
+            </dl>
+            <p className="mt-3">
+              The fast hedges (far puts and VIX spreads) are sold first, because their value melts once fear fades. Put spreads can be held longer, because they keep their value if the market keeps grinding down. A hedge is sold when the hedge is up, not when the stock is down.
+            </p>
+          </Ref>
+
+          <Ref title="How it fits with the wheel">
+            <p>The cash sheet says to deploy cash as fear rises. The hedges are what make that safe, and the two meet at one number: how exposed the account really is.</p>
+            <div className="mt-2 divide-y divide-border">
+              {VXN_ZONES.map((z) => (
+                <div key={z.range} className={`py-1.5 ${zone === z ? "rounded bg-surface-2 px-2" : ""}`}>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="font-semibold text-text">
+                      VXN {z.range.toLowerCase()} · {z.name}
+                    </span>
+                    <span className="shrink-0">
+                      <span className={`font-semibold ${SETTING_TONE[z.setting].text}`}>{SETTING_LABEL[z.setting]}</span> · ceiling {pct(z.ceiling)}
+                    </span>
+                  </div>
+                  <div className="text-[11px]">Cash sheet: {z.cash}.</div>
+                  <div className="text-[11px]">Hedge book: {z.doing}.</div>
+                </div>
+              ))}
+            </div>
+            <ul className="mt-2 list-disc space-y-1 pl-4">
+              {WHEEL_RULES.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </Ref>
+
+          <Ref title="What can go wrong">
+            <p>Insurance loses a little most years and earns it back in a few weeks. These are the ways even those weeks can disappoint.</p>
+            <div className="mt-2 space-y-2">
+              {GO_WRONG.map(([what, looks, fix]) => (
+                <div key={what}>
+                  <div className="font-semibold text-text">{what}</div>
+                  <div>{looks}</div>
+                  <div className="text-emerald-200/80">{fix}</div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3">The playbook never sells good stocks at a loss, never sells insurance for income in a way that adds risk in a crash, and never buys a structure that can lose more than it costs.</p>
+          </Ref>
+
+          <Ref title="Words used here">
+            <dl className="space-y-1.5">
+              {WORDS.map(([k, v]) => (
+                <Def key={k} k={k} v={v} />
+              ))}
+            </dl>
+          </Ref>
+        </div>
+
+        <p className="mt-4 px-1 text-[11px] leading-relaxed text-muted">
+          Rules from the client playbook &ldquo;How We Protect the Portfolio&rdquo; (Nov 10, 2026), adapted from Hari P. Krishnan&apos;s The Second Leg Down. Not investment advice. Prices here are estimates until your broker quotes them, and this page places no trades.
+        </p>
+      </ShowAmounts>
+    </main>
+  );
+}
+
+function Row({ k, v }: { k: string; v: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="text-muted">{k}</dt>
+      <dd className="tabular shrink-0 text-right font-medium">{v}</dd>
+    </div>
+  );
+}
+
+function Def({ k, v }: { k: string; v: string }) {
+  return (
+    <div>
+      <dt className="font-medium text-text">{k}</dt>
+      <dd>{v}</dd>
+    </div>
+  );
+}
+
+function Ref({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="rounded-2xl border border-border bg-surface">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">{title}</summary>
+      <div className="border-t border-border px-4 py-3 text-[12px] leading-relaxed text-muted">{children}</div>
+    </details>
+  );
+}
+
+function Meter({ label, used, cap, note }: { label: string; used: number; cap: number; note: string }) {
+  const share = cap > 0 ? used / cap : 0;
+  const tone = share >= 1 ? "bg-rose-400" : share >= 0.8 ? "bg-amber-400" : "bg-emerald-400";
+  return (
+    <div>
+      <div className="mb-1 flex items-baseline justify-between gap-3 text-[11px]">
+        <span className="text-muted">{label}</span>
+        <span className="tabular">
+          {usd(used)} <span className="text-muted">of {usd(cap)}</span>
+        </span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+        <div className={`h-full ${tone}`} style={{ width: `${Math.min(100, Math.max(0, share * 100))}%` }} />
+      </div>
+      <div className="mt-0.5 text-[10px] text-muted">{note}</div>
+    </div>
+  );
+}
+
+function ExposureBar({ pctNow, ceiling, over }: { pctNow: number; ceiling: number | null; over: boolean }) {
+  // The bar runs to 100% of the account, or further when exposure is past it.
+  const scale = Math.max(1, pctNow, ceiling ?? 0) * 1.05;
+  return (
+    <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
+      <div className={`absolute inset-y-0 left-0 ${over ? "bg-rose-400" : "bg-emerald-400"}`} style={{ width: `${Math.min(100, (Math.max(0, pctNow) / scale) * 100)}%` }} />
+      {ceiling != null && <div className="absolute inset-y-0 w-0.5 bg-white/80" style={{ left: `${(ceiling / scale) * 100}%` }} title="ceiling" />}
+    </div>
+  );
+}
+
+function PlanCard({ line, spot, canBuy }: { line: PlanLine; spot: number | null; canBuy: boolean }) {
+  const q = line.quote;
+  const layer = line.layer === "main" ? "Main hedge" : line.layer === "crash" ? "Crash hedge" : "Floor";
+  return (
+    <Card className="px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold">{line.title}</div>
+          <div className="text-[11px] leading-snug text-muted">{line.shape}</div>
+        </div>
+        <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-medium text-muted ring-1 ring-inset ring-border">{layer}</span>
+      </div>
+      <dl className="mt-2 space-y-1 text-[12px]">
+        {line.strikes && <Row k={`Strikes${spot != null ? ` (${line.sym} at ${price(spot)})` : ""}`} v={line.strikes} />}
+        <Row
+          k="Skip it if it costs"
+          v={
+            <>
+              {line.skip}
+              {line.maxPrice != null && line.sym !== "VIX" && <span className="text-muted"> ({price(line.maxPrice)} a share)</span>}
+            </>
+          }
+        />
+        {line.budget != null && line.budget > 0 && <Row k="Aimed at this line" v={usd(line.budget)} />}
+        {!q && line.budget != null && line.budget > 0 && line.contractsAtMax != null && (
+          <Row k="Contracts at the skip line" v={line.contractsAtMax >= 1 ? `at least ${line.contractsAtMax}` : "under one: this piece is too small"} />
+        )}
+      </dl>
+      {q && (
+        <div className={`mt-2 rounded-lg px-3 py-2 text-[12px] leading-relaxed ring-1 ring-inset ${q.ok ? "bg-emerald-500/5 ring-emerald-500/25" : "bg-amber-500/5 ring-amber-500/25"}`}>
+          <div className="font-medium">
+            {day(q.exp)} · {q.longStrike}
+            {q.shortStrike != null ? `/${q.shortStrike}` : ""} {q.shortStrike != null ? "put spread" : "put"} · {q.dte} days
+          </div>
+          <div className="text-muted">
+            Limit {price(q.price)} a share.{" "}
+            {!q.ok ? (
+              <span className="font-medium text-amber-300">Over the skip line: skip it this round.</span>
+            ) : !canBuy ? (
+              <span>Under the skip line, but nothing is being bought right now.</span>
+            ) : q.contracts >= 1 ? (
+              <span className="font-medium text-emerald-300">
+                Under the skip line: {q.contracts} contract{q.contracts === 1 ? "" : "s"} for {usd(q.cost)}.
+              </span>
+            ) : (
+              <span>Under the skip line, but one contract ({usd(q.price * 100)}) is more than this piece.</span>
+            )}
+          </div>
+        </div>
+      )}
+      {line.blocked && <p className="mt-2 text-[11px] leading-relaxed text-amber-300">Not now: {line.blocked}.</p>}
+    </Card>
+  );
+}
+
+function LotRow({ lot }: { lot: HedgeLot }) {
+  return (
+    <div className="px-4 py-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-semibold">
+            {lot.label} <span className="font-normal text-muted">×{lot.qty}</span>
+          </div>
+          <div className="text-[11px] text-muted">
+            {day(lot.expiration)} · {lot.dte} day{lot.dte === 1 ? "" : "s"}
+          </div>
+        </div>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${LADDER_TONE[lot.action.tone]}`}>{lot.action.text}</span>
+      </div>
+      <div className="tabular mt-1.5 text-[12px]">
+        Paid {usd(lot.cost)} · worth {usd(lot.value)}
+        {lot.multiple != null && (
+          <>
+            {" "}
+            · <span className={lot.multiple >= 2 ? "font-semibold text-emerald-300" : lot.multiple < 1 ? "text-rose-300" : ""}>{lot.multiple.toFixed(1)}× cost</span>
+          </>
+        )}
+        {lot.widthPct != null && <span className="text-muted"> · {pct(lot.widthPct)} of its width</span>}
+      </div>
+      <p className="mt-1 text-[11px] leading-relaxed text-muted">{lot.action.why}</p>
+    </div>
+  );
+}

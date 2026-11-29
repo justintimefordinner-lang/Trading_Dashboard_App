@@ -1,4 +1,4 @@
-import { PageHeader, Card } from "@/components/ui";
+import { BackLink, PageHeader, Card } from "@/components/ui";
 import { AmReportView } from "@/components/AmReportView";
 import { getAmReport } from "@/lib/am-report";
 import { getSnapshot } from "@/lib/snapshot";
@@ -46,7 +46,12 @@ export default async function BriefingPage() {
             "Run am_report.py to build the report"
           )
         }
-        right={report ? <BriefingRefresh /> : undefined}
+        right={
+          <div className="flex shrink-0 items-center gap-2">
+            {report && <BriefingRefresh />}
+            <BackLink href="/research" />
+          </div>
+        }
       />
       {/* The market-wide reads Sensa Market keeps that the Brief does not: who is buying. */}
       <SensaSiteLinks pages={["cashflow", "sector-heatmap", "inside-trade", "institutional-investor", "political-trades"]} className="mt-2" />

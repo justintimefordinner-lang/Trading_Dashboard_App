@@ -17,7 +17,15 @@ built-in demo dataset, so you can explore the whole UI immediately.
   Greeks, breakevens, and chance-of-profit
 - **Closed trades** — realized round-trips per strategy bucket
 - **Research & screeners** — approved-stock research signals and a CSP candidate screener
-- **Market context** — VIX regime guide and morning briefing
+- **Market context** — VIX regime guide, and the morning briefing (a card on Research)
+- **Hedge Desk** — a standing index-put program read against the selected account, on its own
+  tab. A four-setting dial (Calm, Uneasy, Stressed, Crisis) set from VXN, VIX, the VIX curve and
+  the drawdown, where at least two of the four must agree; this quarter's insurance budget with
+  the 5% yearly cap and the 3% limit on the hedge book; the standard hedge for the setting with
+  its strikes and skip line in dollars (priced from the QQQ and SMH put chains when the bridge
+  writes `data/hedge-desk.json`); the cash-in ladder over the index puts, put spreads and VIX
+  call spreads already owned; real exposure (shares, LEAPS and sold puts as stock) against its
+  ceiling; and the Friday routine as a checklist. Read-only: it places and gates nothing
 - **Chart a Ticker** — on-demand 2-year daily chart for any symbol: candles, Bollinger Bands,
   50/200-day SMA with golden/death cross markers, MACD and RSI panes, plus call/put walls for
   names you hold. Bars come from Yahoo Finance via the app's own `/api/chart` route. Hold any

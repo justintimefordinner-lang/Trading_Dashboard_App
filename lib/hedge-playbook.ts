@@ -1,0 +1,786 @@
+// The Hedge Desk: a standing index-put program, read off four numbers.
+//
+// The rules come from "How We Protect the Portfolio — Client Hedge Playbook"
+// (Nov 10, 2026), itself adapted from Hari Krishnan's The Second Leg Down. The
+// playbook is a dial with four settings (Calm, Uneasy, Stressed, Crisis). The
+// setting says how much to spend on insurance this quarter, what to buy, the price
+// above which a round is skipped, and when a hedge that is paying gets sold.
+//
+// Everything here is a pure function of the account, the vol indices and (when the
+// bridge carries them) the QQQ / SMH put chains. Nothing here places a trade, and
+// nothing on the page is a gate anywhere else in the app.
+import type { AccountData, ClosedLeap, ClosedSpread, OptionPosition } from "./types";
+import { isCashEquivalent } from "./calc";
+
+// ---------------------------------------------------------------------------
+// The dial
+// ---------------------------------------------------------------------------
+export type HedgeSetting = "calm" | "uneasy" | "stressed" | "crisis";
+export const SETTINGS: HedgeSetting[] = ["calm", "uneasy", "stressed", "crisis"];
+const RANK: Record<HedgeSetting, number> = { calm: 0, uneasy: 1, stressed: 2, crisis: 3 };
+export const SETTING_LABEL: Record<HedgeSetting, string> = { calm: "Calm", uneasy: "Uneasy", stressed: "Stressed", crisis: "Crisis" };
+
+/** One box per setting: what the hedge book is doing. */
+export const SETTING_DOES: Record<HedgeSetting, { tag: string; lines: string[] }> = {
+  calm: { tag: "Cheap: stock up", lines: ["Buy 2–3 month puts, 10–12% below the market", "Spend 1.5–2% of the account this quarter"] },
+  uneasy: { tag: "Slight-fear zone", lines: ["Buy put spreads (cheaper, capped puts)", "Spend 2–3% of the account this quarter"] },
+  stressed: { tag: "Pricey: be choosy", lines: ["Keep the put spreads; trim any hedge that has doubled", "Spend 0.5–1% (up to 2% as catch-up)"] },
+  crisis: { tag: "Too expensive to buy", lines: ["Sell the insurance into the spike; buy almost nothing new", "Keep every stock"] },
+};
+
+export const SETTING_TONE: Record<HedgeSetting, { chip: string; bar: string; text: string; box: string }> = {
+  calm: { chip: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30", bar: "bg-emerald-400", text: "text-emerald-300", box: "bg-emerald-500/10 ring-emerald-500/40" },
+  uneasy: { chip: "bg-sky-500/15 text-sky-300 ring-sky-500/30", bar: "bg-sky-400", text: "text-sky-300", box: "bg-sky-500/10 ring-sky-500/40" },
+  stressed: { chip: "bg-amber-500/15 text-amber-300 ring-amber-500/30", bar: "bg-amber-400", text: "text-amber-300", box: "bg-amber-500/10 ring-amber-500/40" },
+  crisis: { chip: "bg-rose-500/15 text-rose-300 ring-rose-500/30", bar: "bg-rose-400", text: "text-rose-300", box: "bg-rose-500/10 ring-rose-500/40" },
+};
+
+export type SignalKey = "vxn" | "vix" | "curve" | "drawdown";
+export interface DialSignal {
+  key: SignalKey;
+  label: string;
+  sub: string;
+  reading: string; // the number as read, or "no reading"
+  setting: HedgeSetting | null; // what this number says on its own
+  bands: Record<HedgeSetting, string>;
+}
+
+export interface DialInputs {
+  vxn: number | null;
+  vix: number | null;
+  vxFront: number | null; // VIX futures, this month
+  vxNext: number | null; // VIX futures, next month
+  vix3m: number | null; // stands in for the curve when the futures are not quoted
+  drawdown: number | null; // share below the account's best value, 0..1
+}
+
+export interface Dial {
+  setting: HedgeSetting | null;
+  signals: DialSignal[];
+  read: number; // how many of the four numbers have a reading
+  agree: number; // how many read the setting or worse
+  gap: number | null; // VXN − VIX
+  techOnly: boolean; // gap over 8: the fear is in tech
+  curveSource: "futures" | "proxy" | null;
+}
+
+const byVxn = (v: number): HedgeSetting => (v < 22 ? "calm" : v < 25 ? "uneasy" : v <= 35 ? "stressed" : "crisis");
+const byVix = (v: number): HedgeSetting => (v < 15 ? "calm" : v < 20 ? "uneasy" : v <= 30 ? "stressed" : "crisis");
+const byDrawdown = (d: number): HedgeSetting => (d < 0.05 ? "calm" : d < 0.1 ? "uneasy" : d <= 0.2 ? "stressed" : "crisis");
+/** `front` is this month's level, `next` next month's. Normal is next month priced higher. */
+function byCurve(front: number, next: number): HedgeSetting {
+  if (next / front - 1 >= 0.03) return "calm";
+  const inverted = front / next - 1; // how far this month sits above next
+  if (inverted >= 0.08) return "crisis";
+  if (inverted >= 0.02) return "stressed";
+  return "uneasy";
+}
+
+const pct1 = (n: number) => `${(Math.abs(n) * 100).toFixed(1)}%`;
+
+/** Set the dial. Each number votes for a setting; the dial sits at the highest
+ *  setting that at least two of them reach, so one bad reading never moves it. */
+export function readDial(i: DialInputs): Dial {
+  const signals: DialSignal[] = [];
+
+  signals.push({
+    key: "vxn",
+    label: "VXN",
+    sub: "Nasdaq fear gauge, the main one",
+    reading: i.vxn != null ? i.vxn.toFixed(1) : "no reading",
+    setting: i.vxn != null ? byVxn(i.vxn) : null,
+    bands: { calm: "under 22", uneasy: "22–25", stressed: "25–35", crisis: "over 35" },
+  });
+  signals.push({
+    key: "vix",
+    label: "VIX",
+    sub: "whole-market fear gauge, the back-up",
+    reading: i.vix != null ? i.vix.toFixed(1) : "no reading",
+    setting: i.vix != null ? byVix(i.vix) : null,
+    bands: { calm: "under 15", uneasy: "15–20", stressed: "20–30", crisis: "over 30" },
+  });
+
+  let curveSource: Dial["curveSource"] = null;
+  let front: number | null = null;
+  let next: number | null = null;
+  if (i.vxFront != null && i.vxNext != null && i.vxFront > 0 && i.vxNext > 0) {
+    curveSource = "futures";
+    front = i.vxFront;
+    next = i.vxNext;
+  } else if (i.vix != null && i.vix3m != null && i.vix > 0 && i.vix3m > 0) {
+    curveSource = "proxy";
+    front = i.vix;
+    next = i.vix3m;
+  }
+  const far = curveSource === "proxy" ? "3-month VIX" : "next month";
+  const near = curveSource === "proxy" ? "VIX" : "this month";
+  signals.push({
+    key: "curve",
+    label: "VIX curve",
+    sub: curveSource === "proxy" ? "VIX against 3-month VIX, standing in for the futures" : "this month's VIX future against next month's",
+    reading:
+      front == null || next == null
+        ? "no reading"
+        : next >= front
+          ? `${far} ${pct1(next / front - 1)} higher`
+          : `${near} ${pct1(front / next - 1)} higher`,
+    setting: front != null && next != null ? byCurve(front, next) : null,
+    bands: { calm: "next month higher by 3%+", uneasy: "about flat", stressed: "this month higher by 2–8%", crisis: "this month higher by 8%+" },
+  });
+  signals.push({
+    key: "drawdown",
+    label: "Drawdown",
+    sub: "how far the account is below its best value",
+    reading: i.drawdown != null ? (i.drawdown < 0.0005 ? "at its high" : `${pct1(i.drawdown)} below`) : "no reading",
+    setting: i.drawdown != null ? byDrawdown(Math.max(0, i.drawdown)) : null,
+    bands: { calm: "under 5%", uneasy: "5–10%", stressed: "10–20%", crisis: "over 20%" },
+  });
+
+  const ranks: number[] = [];
+  for (const s of signals) if (s.setting) ranks.push(RANK[s.setting]);
+  ranks.sort((a, b) => b - a);
+  const setting = ranks.length === 0 ? null : SETTINGS[ranks.length === 1 ? ranks[0] : ranks[1]];
+  const agree = setting ? ranks.filter((r) => r >= RANK[setting]).length : 0;
+  const gap = i.vxn != null && i.vix != null ? i.vxn - i.vix : null;
+  return { setting, signals, read: ranks.length, agree, gap, techOnly: gap != null && gap > 8, curveSource };
+}
+
+// ---------------------------------------------------------------------------
+// VXN zones: the cash sheet, the hedge book and the exposure ceiling side by side
+// ---------------------------------------------------------------------------
+export interface VxnZone {
+  lo: number;
+  hi: number;
+  range: string;
+  name: string;
+  cash: string;
+  setting: HedgeSetting;
+  doing: string;
+  ceiling: number;
+}
+export const VXN_ZONES: VxnZone[] = [
+  { lo: 0, hi: 15, range: "Under 15", name: "Complacency", cash: "40–50% cash; patient, premium is thin", setting: "calm", doing: "Buying the year's largest batch of cheap 2–3 month puts", ceiling: 0.7 },
+  { lo: 15, hi: 19, range: "15–19", name: "Grind zone", cash: "30–40% cash; selective entries", setting: "calm", doing: "Still stocking up; a VIX call spread goes on while VIX futures are under 19", ceiling: 0.8 },
+  { lo: 19, hi: 25, range: "19–25", name: "Slight fear", cash: "20–30% cash; selling puts steadily", setting: "uneasy", doing: "Swapping the nearest puts for put spreads", ceiling: 0.95 },
+  { lo: 25, hi: 30, range: "25–30", name: "Fear", cash: "10–20% cash; deploying hard", setting: "stressed", doing: "Holding spreads and cashing some in; each new put sold is matched by a hedge already in profit", ceiling: 1 },
+  { lo: 30, hi: 35, range: "30–35", name: "Very fearful", cash: "5–10% cash; heavily invested", setting: "stressed", doing: "The same, with far puts and VIX spreads sold into the spike", ceiling: 1 },
+  { lo: 35, hi: Infinity, range: "Over 35", name: "Extreme fear", cash: "0–5% cash; new cash goes in", setting: "crisis", doing: "Selling the rest of the insurance. Stocks are kept; new short puts wait until a hedge has paid", ceiling: 1 },
+];
+export function vxnZone(vxn: number | null): VxnZone | null {
+  if (vxn == null) return null;
+  return VXN_ZONES.find((z) => vxn >= z.lo && vxn < z.hi) ?? VXN_ZONES[VXN_ZONES.length - 1];
+}
+/** Ceiling on real exposure: by VXN zone, or by the dial when VXN has no reading. */
+export function exposureCeiling(vxn: number | null, setting: HedgeSetting | null): number | null {
+  const z = vxnZone(vxn);
+  if (z) return z.ceiling;
+  if (!setting) return null;
+  return setting === "calm" ? 0.8 : setting === "uneasy" ? 0.95 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// The hedge book: index puts, put spreads and VIX call spreads the account owns
+// ---------------------------------------------------------------------------
+const INDEX_FUNDS = new Set(["QQQ", "QQQM", "SMH", "SOXX", "SPY", "IWM", "DIA", "XLK"]);
+const VIX_ROOTS = new Set(["VIX", "VIXW"]);
+
+/** The hedge underlying a symbol stands for ("QQQ", "SMH", "VIX"…), or null. */
+export function hedgeSym(symbol: string): string | null {
+  const s = symbol.toUpperCase().replace(/^\$/, "").replace(/\.X$/, "");
+  if (VIX_ROOTS.has(s)) return "VIX";
+  return INDEX_FUNDS.has(s) ? s : null;
+}
+
+export type HedgeType = "put" | "put-spread" | "vix-call-spread" | "vix-call";
+export type LadderTone = "sell" | "roll" | "hold" | "expire";
+export interface HedgeLot {
+  id: string;
+  type: HedgeType;
+  sym: string;
+  label: string; // "QQQ 670 put", "SMH 610/580 put spread"
+  qty: number;
+  expiration: string;
+  dte: number;
+  cost: number; // premium paid, $
+  value: number; // worth now, $
+  multiple: number | null; // value ÷ cost
+  width: number | null; // spreads: $ between the strikes, per share
+  widthPct: number | null; // spreads: value as a share of the most it can pay
+  openedAt: string | null;
+  action: { tone: LadderTone; text: string; why: string };
+}
+
+const DAY_MS = 86_400_000;
+export function daysTo(exp: string, today: Date): number {
+  const t = new Date(`${exp}T00:00:00Z`).getTime();
+  if (!Number.isFinite(t)) return 0;
+  return Math.round((t - Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())) / DAY_MS);
+}
+
+/** VIX options settle on a Wednesday morning; the playbook is out by the Friday before. */
+function fridayBefore(exp: string): string {
+  const d = new Date(`${exp}T00:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return exp;
+  do {
+    d.setUTCDate(d.getUTCDate() - 1);
+  } while (d.getUTCDay() !== 5);
+  return d.toISOString().slice(0, 10);
+}
+
+const fmtX = (m: number) => `${m.toFixed(1)}×`;
+const dayWord = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+
+interface RawLot {
+  type: HedgeType;
+  sym: string;
+  long: OptionPosition;
+  short: OptionPosition | null;
+  qty: number;
+}
+interface LegPair {
+  long: OptionPosition;
+  short: OptionPosition;
+  qty: number;
+}
+
+/** Pair each short leg with a long leg of another strike in the same expiration. */
+function pairLegs(legs: OptionPosition[]): { pairs: LegPair[]; loose: OptionPosition[] } {
+  const groups = new Map<string, OptionPosition[]>();
+  for (const o of legs) {
+    const k = `${hedgeSym(o.symbol)}|${o.expiration}`;
+    const g = groups.get(k);
+    if (g) g.push(o);
+    else groups.set(k, [o]);
+  }
+  const pairs: LegPair[] = [];
+  const loose: OptionPosition[] = [];
+  for (const group of groups.values()) {
+    const shorts = group.filter((o) => o.side === "short");
+    const longs = group.filter((o) => o.side === "long");
+    for (const s of shorts) {
+      const li = longs.findIndex((l) => l.strike !== s.strike);
+      if (li === -1) continue;
+      const [l] = longs.splice(li, 1);
+      pairs.push({ long: l, short: s, qty: Math.min(l.qty, s.qty) });
+    }
+    loose.push(...longs);
+  }
+  return { pairs, loose };
+}
+
+function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: number | null, today: Date): HedgeLot["action"] {
+  const multiple = cost > 0 ? value / cost : null;
+  const vix40 = vix != null && vix >= 40;
+  const spot = raw.sym === "VIX" ? vix : (raw.long.underlyingPrice ?? raw.short?.underlyingPrice ?? null);
+  // "Paying" means in the money; without the underlying's price, worth more than it cost.
+  const paying = spot != null ? (raw.long.optionType === "put" ? spot < raw.long.strike : spot > raw.long.strike) : value >= cost;
+  const nearExpiry = (): HedgeLot["action"] =>
+    paying
+      ? { tone: "roll", text: "Roll it out a month", why: `It is paying with ${dayWord(dte)} left: move to a similar one further out.` }
+      : { tone: "expire", text: "Let it expire", why: `${dayWord(dte)} left and out of the money: nothing to roll.` };
+
+  if (raw.type === "put-spread") {
+    const width = raw.short ? Math.abs(raw.long.strike - raw.short.strike) * 100 * raw.qty : 0;
+    if (vix40) return { tone: "sell", text: "Sell all of it", why: "VIX is at 40 or above. That rule fires whether or not the market has stopped falling." };
+    if (width > 0 && value >= 0.8 * width) return { tone: "sell", text: "Sell all of it", why: `It is worth ${Math.round((value / width) * 100)}% of the most it can pay; the last fifth is not worth the wait.` };
+    if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost. Sell the rest at 80% of its width or VIX 40.` };
+    if (dte <= 10) return nearExpiry();
+    return { tone: "hold", text: "Hold", why: "Sell half at 2× cost; sell all at 80% of its width or VIX 40." };
+  }
+  if (raw.type === "put") {
+    if (vix40) return { tone: "sell", text: "The last 40% can go", why: "VIX has reached 40, so the emergency clip is free to sell. From here the exact exit is a judgment call." };
+    if (multiple != null && multiple >= 4) return { tone: "sell", text: "Sell down to the last 40%", why: `It is worth ${fmtX(multiple)} what it cost: 30% goes at 2× and another 30% at 4×. The last 40% waits for VIX 40.` };
+    if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell 30%", why: `It is worth ${fmtX(multiple)} what it cost. Another 30% goes at 4×; the last 40% waits for VIX 40.` };
+    if (dte <= 10 && !paying) return nearExpiry();
+    if (dte <= 30) return { tone: "roll", text: "Roll it", why: `${dayWord(dte)} to expiry and VIX has not reached 40: roll to a similar put further out.` };
+    return { tone: "hold", text: "Hold", why: "Sell 30% at 2× cost and 30% at 4×; the last 40% waits for VIX 40, or is rolled at 30 days to expiry." };
+  }
+  // VIX call spread, or a lone VIX call run on the same rules.
+  const outBy = fridayBefore(raw.long.expiration);
+  if (vix40) return { tone: "sell", text: "Sell all of it", why: "VIX is at 40 or above." };
+  if (today.toISOString().slice(0, 10) >= outBy) return { tone: "sell", text: "Close it now", why: `VIX options are always closed by the Friday before they settle (${outBy}).` };
+  if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost. Sell all at VIX 40; out by ${outBy} either way.` };
+  return { tone: "hold", text: "Hold", why: `Sell half at 2× cost; sell all at VIX 40; out by ${outBy}, the Friday before it settles.` };
+}
+
+const strikeStr = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+/** Every index-put, put-spread and VIX-call hedge in the account, each with the
+ *  rung of the cash-in ladder it is on today. */
+export function hedgeBook(data: AccountData, vix: number | null, today: Date = new Date()): HedgeLot[] {
+  const raws: RawLot[] = [];
+  const opts = data.options.filter((o) => hedgeSym(o.symbol) != null);
+
+  // Puts on the index funds: bought spreads, and puts held on their own.
+  const fundPuts = opts.filter((o) => hedgeSym(o.symbol) !== "VIX" && o.optionType === "put");
+  const fund = pairLegs(fundPuts.filter((o) => o.kind === "put-spread"));
+  for (const p of fund.pairs) {
+    // Long strike above the short one is the bought (hedging) spread; the reverse is a sold bull put.
+    if (p.long.strike > p.short.strike) raws.push({ type: "put-spread", sym: hedgeSym(p.long.symbol) ?? p.long.symbol, long: p.long, short: p.short, qty: p.qty });
+  }
+  const lonePuts = fundPuts.filter((x) => x.side === "long" && (x.kind === "leap-put-hedge" || x.kind === "other"));
+  for (const o of [...fund.loose, ...lonePuts]) {
+    raws.push({ type: "put", sym: hedgeSym(o.symbol) ?? o.symbol, long: o, short: null, qty: o.qty });
+  }
+
+  // Calls on VIX: bought call spreads, and calls held on their own.
+  const vixCalls = opts.filter((o) => hedgeSym(o.symbol) === "VIX" && o.optionType === "call");
+  const vx = pairLegs(vixCalls.filter((o) => o.kind === "call-spread"));
+  for (const p of vx.pairs) {
+    if (p.long.strike < p.short.strike) raws.push({ type: "vix-call-spread", sym: "VIX", long: p.long, short: p.short, qty: p.qty });
+  }
+  const loneCalls = vixCalls.filter((x) => x.side === "long" && x.kind !== "call-spread");
+  for (const o of [...vx.loose, ...loneCalls]) {
+    raws.push({ type: "vix-call", sym: "VIX", long: o, short: null, qty: o.qty });
+  }
+
+  const lots = raws.map((r): HedgeLot => {
+    const perShareCost = r.long.entryPerShare - (r.short ? r.short.entryPerShare : 0);
+    const perShareValue = r.long.mark - (r.short ? r.short.mark : 0);
+    const cost = Math.max(0, perShareCost) * 100 * r.qty;
+    const value = Math.max(0, perShareValue) * 100 * r.qty;
+    const dte = daysTo(r.long.expiration, today);
+    const width = r.short ? Math.abs(r.long.strike - r.short.strike) : null;
+    const kindWord = r.type === "put" ? "put" : r.type === "put-spread" ? "put spread" : r.type === "vix-call-spread" ? "call spread" : "call";
+    return {
+      id: r.long.id,
+      type: r.type,
+      sym: r.sym,
+      label: `${r.sym} ${strikeStr(r.long.strike)}${r.short ? `/${strikeStr(r.short.strike)}` : ""} ${kindWord}`,
+      qty: r.qty,
+      expiration: r.long.expiration,
+      dte,
+      cost,
+      value,
+      multiple: cost > 0 ? value / cost : null,
+      width,
+      widthPct: width != null && width > 0 ? value / (width * 100 * r.qty) : null,
+      openedAt: r.long.openedAt ?? (r.short ? (r.short.openedAt ?? null) : null),
+      action: ladder(r, cost, value, dte, vix, today),
+    };
+  });
+  return lots.sort((a, b) => a.dte - b.dte || a.label.localeCompare(b.label));
+}
+
+// ---------------------------------------------------------------------------
+// The budget
+// ---------------------------------------------------------------------------
+/** Share of the account per quarter, by setting. */
+export const BUDGET: Record<HedgeSetting, { lo: number; hi: number }> = {
+  calm: { lo: 0.015, hi: 0.02 },
+  uneasy: { lo: 0.02, hi: 0.03 },
+  stressed: { lo: 0.005, hi: 0.01 },
+  crisis: { lo: 0, hi: 0.005 },
+};
+export const CATCH_UP = 0.02; // Stressed, when the hedges owned are worth under 1% of the account
+export const YEARLY_CAP = 0.05;
+export const BOOK_CAP = 0.03; // premium at risk in the whole book, at any time
+/** How a round is cut up: thirds on three Fridays, two halves, small pieces. */
+export const CLIPS: Record<HedgeSetting, { n: number; how: string }> = {
+  calm: { n: 3, how: "a third on each of three Fridays; extra any week VIX closes under 15" },
+  uneasy: { n: 2, how: "two halves, 2–3 days apart" },
+  stressed: { n: 3, how: "small pieces, on down days" },
+  crisis: { n: 1, how: "a floor put at most, while the other hedges are being sold" },
+};
+
+export interface HedgeSpend {
+  quarter: number; // premium paid for hedges opened this calendar quarter
+  year: number; // …this calendar year
+  realizedYear: number; // profit or loss on hedges closed this year
+  undated: number; // open hedges with no open date (counted in the year, not the quarter)
+}
+
+/** What has gone into hedges this quarter and this year: the ones still open plus
+ *  the ones the broker history shows closed. */
+export function hedgeSpend(lots: HedgeLot[], closedLongs: ClosedLeap[], closedSpreads: ClosedSpread[], today: Date = new Date()): HedgeSpend {
+  const y = today.getUTCFullYear();
+  const yearStart = `${y}-01-01`;
+  const qMonth = Math.floor(today.getUTCMonth() / 3) * 3 + 1;
+  const quarterStart = `${y}-${String(qMonth).padStart(2, "0")}-01`;
+  const out: HedgeSpend = { quarter: 0, year: 0, realizedYear: 0, undated: 0 };
+  const add = (openedAt: string | null | undefined, cost: number, open: boolean) => {
+    const d = (openedAt ?? "").slice(0, 10);
+    if (!d) {
+      if (open) out.undated += 1;
+      out.year += cost;
+      return;
+    }
+    if (d >= yearStart) out.year += cost;
+    if (d >= quarterStart) out.quarter += cost;
+  };
+  for (const l of lots) add(l.openedAt, l.cost, true);
+  const isHedge = (symbol: string, optionType: "call" | "put") => {
+    const s = hedgeSym(symbol);
+    return s != null && (s === "VIX" ? optionType === "call" : optionType === "put");
+  };
+  for (const c of closedLongs) {
+    if (!isHedge(c.symbol, c.optionType)) continue;
+    add(c.openedAt, c.costBasis, false);
+    if ((c.closedAt ?? "").slice(0, 10) >= yearStart) out.realizedYear += c.realizedPnl;
+  }
+  for (const c of closedSpreads) {
+    if (c.isCredit || !isHedge(c.symbol, c.optionType)) continue;
+    add(c.openedAt, Math.abs(c.netOpen), false);
+    if ((c.closedAt ?? "").slice(0, 10) >= yearStart) out.realizedYear += c.realizedPnl;
+  }
+  return out;
+}
+
+export interface HedgeBudget {
+  quarterLo: number;
+  quarterHi: number;
+  catchUp: boolean;
+  spentQuarter: number;
+  spentYear: number;
+  yearlyCap: number;
+  yearRoom: number;
+  bookCost: number; // premium paid for the hedges still open
+  bookValue: number;
+  bookCap: number;
+  bookRoom: number;
+  room: number; // what can still go in this quarter
+  limitedBy: string | null; // which limit sets `room`, when it is not simply the quarter's budget
+  clips: number;
+  clip: number; // one piece of the round
+}
+
+export function hedgeBudget(setting: HedgeSetting, totalValue: number, lots: HedgeLot[], spend: HedgeSpend): HedgeBudget {
+  const total = Math.max(0, totalValue);
+  const bookCost = lots.reduce((s, l) => s + l.cost, 0);
+  const bookValue = lots.reduce((s, l) => s + l.value, 0);
+  const catchUp = setting === "stressed" && bookValue < 0.01 * total;
+  const quarterLo = BUDGET[setting].lo * total;
+  const quarterHi = (catchUp ? CATCH_UP : BUDGET[setting].hi) * total;
+  const yearlyCap = YEARLY_CAP * total;
+  const yearRoom = Math.max(0, yearlyCap - spend.year);
+  const bookCap = BOOK_CAP * total;
+  const bookRoom = Math.max(0, bookCap - bookCost);
+  const quarterRoom = Math.max(0, quarterHi - spend.quarter);
+  const room = Math.min(quarterRoom, yearRoom, bookRoom);
+  let limitedBy: string | null = null;
+  if (room < quarterRoom - 0.5) limitedBy = yearRoom <= bookRoom ? "the yearly cap" : "the 3% limit on the hedge book";
+  else if (quarterRoom <= 0.5 && quarterHi > 0) limitedBy = "this quarter's budget, which is spent";
+  const clips = CLIPS[setting].n;
+  return {
+    quarterLo,
+    quarterHi,
+    catchUp,
+    spentQuarter: spend.quarter,
+    spentYear: spend.year,
+    yearlyCap,
+    yearRoom,
+    bookCost,
+    bookValue,
+    bookCap,
+    bookRoom,
+    room,
+    limitedBy,
+    clips,
+    clip: Math.min(room, quarterHi / clips),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Real exposure
+// ---------------------------------------------------------------------------
+/** Funds that move a multiple of their index; inverse funds count against exposure. */
+const LEVERAGE: Record<string, number> = {
+  TQQQ: 3, SQQQ: -3, SOXL: 3, SOXS: -3, UPRO: 3, SPXL: 3, SPXU: -3, SPXS: -3, TECL: 3, TECS: -3, FNGU: 3, UDOW: 3, SDOW: -3, TNA: 3, TZA: -3,
+  QLD: 2, QID: -2, SSO: 2, SDS: -2, USD: 2, NVDL: 2, NVDU: 2, NVDX: 2, TSLL: 2, MSTU: 2, MSTX: 2, CONL: 2, AMDL: 2, PLTU: 2, SMCX: 2, BITX: 2,
+  PSQ: -1, SH: -1,
+};
+export const SOLD_PUT_EQUIV = 0.3; // a sold put with no delta counts as 30% of the stock
+export const LEAPS_EQUIV = 0.75; // a LEAPS call with no delta counts as 75%
+export const PUT_SPREAD_PER = 45_000; // stock-equivalent from sold puts that one QQQ put spread covers
+
+export interface Exposure {
+  shares: number;
+  leaps: number;
+  soldPuts: number;
+  total: number;
+  pct: number | null; // of the account
+  ceiling: number | null;
+  over: number; // $ above the ceiling, 0 when under
+  leveraged: { sym: string; x: number }[];
+  spreadsNeeded: number; // put spreads the sold puts call for
+  spreadsHeld: number; // put-spread contracts in the book
+}
+
+const usableDelta = (d: number | null | undefined, fallback: number) => (d != null && Number.isFinite(d) && Math.abs(d) > 0.005 ? Math.min(1, Math.abs(d)) : fallback);
+
+/** What the account behaves like in stock terms: shares, plus what the LEAPS calls
+ *  and the sold puts act like. The hedges themselves are not netted off. */
+export function realExposure(data: AccountData, ceiling: number | null, lots: HedgeLot[]): Exposure {
+  const leveraged: { sym: string; x: number }[] = [];
+  let shares = 0;
+  for (const e of data.equities) {
+    if (isCashEquivalent(e.symbol)) continue;
+    const sym = e.symbol.toUpperCase();
+    const x = LEVERAGE[sym] ?? 1;
+    if (x !== 1 && !leveraged.some((l) => l.sym === sym)) leveraged.push({ sym, x });
+    shares += e.qty * e.price * x;
+  }
+  let leaps = 0;
+  let soldPuts = 0;
+  for (const o of data.options) {
+    const spot = o.underlyingPrice ?? o.strike;
+    if (o.kind === "leap-call" && o.side === "long") leaps += usableDelta(o.delta, LEAPS_EQUIV) * 100 * spot * o.qty;
+    else if (o.kind === "csp" && o.side === "short") soldPuts += usableDelta(o.delta, SOLD_PUT_EQUIV) * 100 * spot * o.qty;
+  }
+  const total = shares + leaps + soldPuts;
+  const value = data.summary.totalValue;
+  const pct = value > 0 ? total / value : null;
+  const over = ceiling != null && value > 0 ? Math.max(0, total - ceiling * value) : 0;
+  return {
+    shares,
+    leaps,
+    soldPuts,
+    total,
+    pct,
+    ceiling,
+    over,
+    leveraged,
+    spreadsNeeded: Math.round(soldPuts / PUT_SPREAD_PER),
+    spreadsHeld: lots.filter((l) => l.type === "put-spread").reduce((s, l) => s + l.qty, 0),
+  };
+}
+
+/** Account-level reasons to sell, on top of each hedge's own rung. */
+export function bookFlags(lots: HedgeLot[], totalValue: number, high: number): string[] {
+  const flags: string[] = [];
+  const gain = lots.reduce((s, l) => s + (l.value - l.cost), 0);
+  if (gain <= 0 || totalValue <= 0) return flags;
+  if (gain >= 0.025 * totalValue && lots.some((l) => l.type === "put-spread")) flags.push("The hedges are up 2.5% of the account or more: sell half of each put spread, even one that has not doubled.");
+  const loss = high - totalValue;
+  if (loss > 0.02 * high && gain >= 0.25 * loss) flags.push("The hedges have covered a quarter of the drop from the high: sell half of the book and keep half.");
+  return flags;
+}
+
+// ---------------------------------------------------------------------------
+// What to buy
+// ---------------------------------------------------------------------------
+export interface DeskPut {
+  exp: string;
+  dte: number;
+  strike: number;
+  bid: number;
+  ask: number;
+}
+export interface DeskChain {
+  sym: string;
+  price: number;
+  puts: DeskPut[];
+}
+
+export interface PlanQuote {
+  exp: string;
+  dte: number;
+  longStrike: number;
+  shortStrike: number | null;
+  price: number; // the limit: mid plus a third of the bid-ask spread (per share)
+  ok: boolean; // at or under the skip line
+  contracts: number; // what the line's budget buys at that price
+  cost: number;
+}
+
+export interface PlanLine {
+  key: string;
+  layer: "main" | "crash" | "floor";
+  sym: "QQQ" | "SMH" | "VIX";
+  title: string;
+  shape: string; // expiry and strikes, in words
+  strikes: string | null; // the strikes in dollars at today's price
+  skip: string; // the skip line, in words
+  maxPrice: number | null; // the skip line in $ per share
+  budget: number | null; // $ of this clip aimed at the line
+  contractsAtMax: number | null; // what that buys if the hedge costs the full skip line
+  blocked: string | null; // a condition that is not met, in words
+  quote: PlanQuote | null; // priced from the chain, when the bridge carries it
+}
+
+export interface PlanInputs {
+  setting: HedgeSetting;
+  spots: { QQQ: number | null; SMH: number | null };
+  chains: { QQQ?: DeskChain | null; SMH?: DeskChain | null };
+  gap: number | null;
+  vixFuture: number | null; // this month's VIX future; null when not quoted
+  clip: number; // $ for this piece of the round
+  today?: Date;
+}
+
+const money0 = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+const midOf = (p: DeskPut) => (p.bid + p.ask) / 2;
+const buyLimit = (p: DeskPut) => midOf(p) + (p.ask - p.bid) / 3;
+const sellLimit = (p: DeskPut) => midOf(p) - (p.ask - p.bid) / 3;
+
+interface ExpiryPick {
+  exp: string;
+  dte: number;
+  puts: DeskPut[];
+}
+
+/** The expiration inside a window that sits closest to its middle, with its puts. */
+function expiryIn(chain: DeskChain, lo: number, hi: number, today: Date): ExpiryPick | null {
+  const byExp = new Map<string, DeskPut[]>();
+  for (const p of chain.puts) {
+    if (!(p.ask > 0) || p.bid < 0) continue;
+    const d = daysTo(p.exp, today);
+    if (d < lo || d > hi) continue;
+    const g = byExp.get(p.exp);
+    if (g) g.push(p);
+    else byExp.set(p.exp, [p]);
+  }
+  const want = (lo + hi) / 2;
+  let best: ExpiryPick | null = null;
+  for (const [exp, puts] of byExp.entries()) {
+    const dte = daysTo(exp, today);
+    if (best == null || Math.abs(dte - want) < Math.abs(best.dte - want)) best = { exp, dte, puts };
+  }
+  return best;
+}
+
+function nearest(puts: DeskPut[], strike: number): DeskPut | null {
+  let best: DeskPut | null = null;
+  for (const p of puts) {
+    if (best == null || Math.abs(p.strike - strike) < Math.abs(best.strike - strike)) best = p;
+  }
+  return best;
+}
+
+interface Shape {
+  sym: "QQQ" | "SMH";
+  layer: PlanLine["layer"];
+  key: string;
+  title: string;
+  dte: [number, number];
+  when: string;
+  long: [number, number]; // bought strike, as shares of the price: the range the playbook gives
+  short: number | null; // sold strike, as a share of the price
+  maxPct: number | null; // skip line as a share of the price
+  maxAbs: number | null; // …and in dollars, when the playbook gives one
+  weight: number; // share of the clip
+}
+
+const below = (f: number) => `${Math.round((1 - f) * 100)}%`;
+
+function priceLine(s: Shape, i: PlanInputs, today: Date): PlanLine {
+  const spot = i.spots[s.sym];
+  const longMid = (s.long[0] + s.long[1]) / 2;
+  const oneStrike = s.long[0] === s.long[1];
+  const shape =
+    s.short == null
+      ? `${s.when}, ${oneStrike ? below(s.long[0]) : `${below(s.long[1])}–${below(s.long[0])}`} below the market`
+      : `${s.when}: buy a put ${below(longMid)} below the market, sell one ${below(s.short)} below`;
+  let maxPrice: number | null = null;
+  if (spot != null && s.maxPct != null) maxPrice = spot * s.maxPct;
+  if (s.maxAbs != null) maxPrice = maxPrice == null ? s.maxAbs : Math.min(maxPrice, s.maxAbs);
+  const skipParts: string[] = [];
+  if (s.maxPct != null) skipParts.push(`${(s.maxPct * 100).toFixed(1)}% of ${s.sym}'s price`);
+  if (s.maxAbs != null) skipParts.push(`$${s.maxAbs}`);
+  const budget = i.clip > 0 ? i.clip * s.weight : 0;
+  let strikes: string | null = null;
+  if (spot != null) {
+    if (s.short != null) strikes = `buy near ${money0(spot * longMid)}, sell near ${money0(spot * s.short)}`;
+    else if (oneStrike) strikes = `about ${money0(spot * s.long[0])}`;
+    else strikes = `${money0(spot * s.long[0])}–${money0(spot * s.long[1])}`;
+  }
+  const line: PlanLine = {
+    key: s.key,
+    layer: s.layer,
+    sym: s.sym,
+    title: s.title,
+    shape,
+    strikes,
+    skip: skipParts.length ? `over ${skipParts.join(" or ")}` : "no skip line given",
+    maxPrice,
+    budget,
+    contractsAtMax: maxPrice != null && maxPrice > 0 ? Math.floor(budget / (maxPrice * 100)) : null,
+    blocked: null,
+    quote: null,
+  };
+  const chain = i.chains[s.sym];
+  if (chain && chain.price > 0) {
+    const e = expiryIn(chain, s.dte[0], s.dte[1], today);
+    const long = e ? nearest(e.puts, chain.price * longMid) : null;
+    const short = e && s.short != null ? nearest(e.puts, chain.price * s.short) : null;
+    const shaped = s.short == null || (short != null && long != null && short.strike < long.strike);
+    if (e && long && shaped) {
+      const price = buyLimit(long) - (short ? sellLimit(short) : 0);
+      const cap = s.maxPct != null ? chain.price * s.maxPct : null;
+      const limit = s.maxAbs != null ? (cap == null ? s.maxAbs : Math.min(cap, s.maxAbs)) : cap;
+      if (price > 0) {
+        const contracts = Math.floor(budget / (price * 100));
+        line.quote = {
+          exp: e.exp,
+          dte: e.dte,
+          longStrike: long.strike,
+          shortStrike: short ? short.strike : null,
+          price,
+          ok: limit == null || price <= limit,
+          contracts,
+          cost: contracts * price * 100,
+        };
+      }
+    }
+  }
+  return line;
+}
+
+function vixLine(key: string, title: string, shape: string, max: number | null, blocked: string | null): PlanLine {
+  return {
+    key,
+    layer: "crash",
+    sym: "VIX",
+    title,
+    shape,
+    strikes: null,
+    skip: max != null ? `over $${max.toFixed(2)}` : "no skip line given",
+    maxPrice: max,
+    budget: null,
+    contractsAtMax: null,
+    blocked,
+    quote: null,
+  };
+}
+
+export interface HedgePlan {
+  lines: PlanLine[];
+  smhShare: number; // share of the dollars that goes to SMH
+  notes: string[];
+}
+
+/** The standard hedge for the setting, priced where the bridge carries the chain. */
+export function hedgePlan(i: PlanInputs): HedgePlan {
+  const today = i.today ?? new Date();
+  const smhShare = i.gap != null && i.gap > 8 ? 0.6 : 0.5;
+  const w = { QQQ: 1 - smhShare, SMH: smhShare };
+  const fut = i.vixFuture;
+  const lines: PlanLine[] = [];
+  const notes: string[] = [];
+
+  if (i.setting === "calm") {
+    lines.push(priceLine({ sym: "QQQ", layer: "main", key: "calm-qqq", title: "QQQ puts", dte: [58, 95], when: "2–3 months out", long: [0.88, 0.9], short: null, maxPct: 0.014, maxAbs: null, weight: w.QQQ }, i, today));
+    lines.push(priceLine({ sym: "SMH", layer: "main", key: "calm-smh", title: "SMH puts", dte: [58, 95], when: "2–3 months out", long: [0.82, 0.85], short: null, maxPct: 0.028, maxAbs: null, weight: w.SMH }, i, today));
+    lines.push(vixLine("calm-vix", "VIX call spread", "the crash hedge, while VIX futures are under 19", 1.5, fut == null ? "check that VIX futures are under 19" : fut >= 19 ? `VIX futures are at ${fut.toFixed(1)}, not under 19` : null));
+    notes.push("These far puts are rolled each quarter and never fully sold: the last 40% is the emergency clip.");
+  } else if (i.setting === "uneasy") {
+    lines.push(priceLine({ sym: "QQQ", layer: "main", key: "uneasy-qqq", title: "QQQ put spread", dte: [42, 56], when: "6–8 weeks out", long: [0.99, 0.99], short: 0.93, maxPct: 0.021, maxAbs: null, weight: w.QQQ }, i, today));
+    lines.push(priceLine({ sym: "SMH", layer: "main", key: "uneasy-smh", title: "SMH put spread", dte: [42, 56], when: "6–8 weeks out", long: [0.99, 0.99], short: 0.9, maxPct: 0.042, maxAbs: null, weight: w.SMH }, i, today));
+    const tech = i.gap != null && i.gap >= 8 ? `the VXN − VIX gap is ${i.gap.toFixed(1)}, not under 8: the fear is in tech, where a VIX hedge may not pay` : null;
+    lines.push(vixLine("uneasy-crash", "One far QQQ put and a VIX call spread", "the crash hedge, only while the VXN − VIX gap is under 8", 2.25, i.gap == null ? "check that the VXN − VIX gap is under 8" : tech));
+    notes.push("Never buy on a day VIX jumps 15% or more.");
+  } else if (i.setting === "stressed") {
+    lines.push(priceLine({ sym: "QQQ", layer: "main", key: "stressed-qqq", title: "QQQ crisis spread", dte: [42, 70], when: "6–10 weeks out", long: [0.9, 0.9], short: 0.8, maxPct: 0.008, maxAbs: null, weight: w.QQQ }, i, today));
+    lines.push(priceLine({ sym: "SMH", layer: "main", key: "stressed-smh", title: "SMH crisis spread", dte: [42, 70], when: "6–10 weeks out", long: [0.9, 0.9], short: 0.8, maxPct: 0.016, maxAbs: null, weight: w.SMH }, i, today));
+    lines.push(vixLine("stressed-vix", "VIX call spread", "only while VIX futures are under 27; otherwise nothing new", null, fut == null ? "check that VIX futures are under 27" : fut >= 27 ? `VIX futures are at ${fut.toFixed(1)}, not under 27` : null));
+    notes.push("Keep the put spreads already on and the last 40% of the far puts bought in Calm. New money goes only into crisis spreads.");
+    notes.push("Any other spread that costs more than $16 a share is skipped.");
+    notes.push("Every new put sold now is paired with a hedge that is already in profit.");
+  } else {
+    lines.push(priceLine({ sym: "QQQ", layer: "floor", key: "crisis-qqq", title: "QQQ floor put", dte: [5, 16], when: "1–2 weeks out", long: [0.95, 0.97], short: null, maxPct: 0.01, maxAbs: null, weight: w.QQQ }, i, today));
+    lines.push(priceLine({ sym: "SMH", layer: "floor", key: "crisis-smh", title: "SMH floor put", dte: [5, 16], when: "1–2 weeks out", long: [0.95, 0.97], short: null, maxPct: 0.01, maxAbs: null, weight: w.SMH }, i, today));
+    notes.push("Nothing else is bought. The floor put only covers the days the other hedges are being sold.");
+    notes.push("New cash goes to work per the cash sheet; stocks are kept; new short puts wait until a hedge has paid.");
+  }
+  return { lines, smhShare, notes };
+}

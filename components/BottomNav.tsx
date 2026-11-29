@@ -8,7 +8,7 @@ export const TABS = [
   { href: "/options", label: "Options", icon: OptionsIcon },
   { href: "/pnl", label: "P&L", icon: PnlIcon },
   { href: "/vix", label: "VIX/VXN", icon: VixIcon },
-  { href: "/briefing", label: "Brief", icon: BriefIcon },
+  { href: "/hedge", label: "Hedge", icon: HedgeIcon },
   { href: "/research", label: "Research", icon: SearchIcon },
 ];
 
@@ -93,12 +93,12 @@ function PnlIcon({ active }: IconProps) {
     </svg>
   );
 }
-function BriefIcon({ active }: IconProps) {
+// A shield: the Hedge Desk. (The Morning Brief that used to sit here is a card on Research.)
+function HedgeIcon({ active }: IconProps) {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" {...stroke(active)}>
-      <path d="M3 18h18" />
-      <path d="M5 18a7 7 0 0 1 14 0" />
-      <path d="M12 3v3M4 8l1.5 1.5M20 8l-1.5 1.5" />
+      <path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 3Z" />
+      <path d="m9 12 2.2 2.2L15.2 10" />
     </svg>
   );
 }

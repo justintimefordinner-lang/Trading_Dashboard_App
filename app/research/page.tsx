@@ -9,6 +9,7 @@ import { getSnapshot } from "@/lib/snapshot";
 import type { Holding } from "@/lib/research-types";
 import { readSuggestions, traderPresent } from "@/lib/trader";
 import { exampleAlerts, readAlerts } from "@/lib/alerts";
+import { getAmReport } from "@/lib/am-report";
 
 export const dynamic = "force-dynamic";
 
@@ -88,6 +89,11 @@ export default async function ResearchPage({
   const lastSession = alerts ? alerts.events.filter((e) => e.date === alerts.lastBar) : null;
   const alertsToday = lastSession ? lastSession.length : null;
   const alertsCrosses = lastSession ? lastSession.filter((e) => e.kind === "cross").length : 0;
+  // The Morning Brief used to hold its own tab; it is a card here now, with the board count as its one-line read.
+  const brief = getAmReport(snap.meta.source === "example");
+  const briefAsOf = brief
+    ? new Date(brief.meta.asOf).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" })
+    : null;
 
   return (
     <main className="px-4">
@@ -103,8 +109,23 @@ export default async function ResearchPage({
         subtitle={`Approved universe · ${approved.length} names${data ? "" : " · sync pending"}`}
       />
 
+      {/* Morning Brief — the pre-open read: regime gate, CSP board, VRP heat map, gamma walls. */}
+      <Link href="/briefing" className="mt-3 block active:opacity-80">
+        <Card className="flex items-center justify-between gap-3 bg-teal-500/5 px-4 py-3 ring-1 ring-inset ring-teal-500/25">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-teal-200">Morning Brief</div>
+            <div className="text-[11px] text-muted">
+              {brief
+                ? `${brief.meta.passed} on the CSP board · ${briefAsOf} · regime, VRP heat map, gamma walls`
+                : "Regime gate, CSP board, VRP heat map, gamma walls · not built yet"}
+            </div>
+          </div>
+          <span className="shrink-0 text-sm font-medium text-teal-300">Open ›</span>
+        </Card>
+      </Link>
+
       {/* Chart a Ticker — on-demand 2-year chart for any symbol, not just the roster. */}
-      <Link href="/chart" className="mt-3 block active:opacity-80">
+      <Link href="/chart" className="mt-2 block active:opacity-80">
         <Card className="flex items-center justify-between gap-3 bg-violet-500/5 px-4 py-3 ring-1 ring-inset ring-violet-500/25">
           <div className="min-w-0">
             <div className="text-sm font-semibold text-violet-200">Chart a Ticker</div>
