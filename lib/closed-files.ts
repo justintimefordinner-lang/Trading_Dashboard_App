@@ -45,7 +45,12 @@ function manualLabel(name: string | undefined): string {
 export async function readClosedForView<T extends Taggable>(name: string, empty: ClosedDoc<T>): Promise<ClosedDoc<T>> {
   const snap = await getSnapshot();
   const selected = await getSelectedAccountId(snap);
-  const view = new Set(selected === COMBINED_ID ? await getCombineIds(snap) : [selected]);
+  return readClosedFor(name, empty, new Set(selected === COMBINED_ID ? await getCombineIds(snap) : [selected]));
+}
+
+/** The same, for a named set of accounts and with no request in hand: what a
+ *  background job uses, since it has no account cookie to read. */
+export function readClosedFor<T extends Taggable>(name: string, empty: ClosedDoc<T>, view: ReadonlySet<string>): ClosedDoc<T> {
   const viewHasBroker = [...view].some((id) => !id.startsWith("manual-"));
   const manualIds = new Map(readManualFile().accounts.map((a) => [a.label, a.id] as const));
 

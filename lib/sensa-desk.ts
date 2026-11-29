@@ -392,6 +392,12 @@ export function startSensaRefresh(): boolean {
   return true;
 }
 
+/** Fetch now and wait for it to finish (the daily run wants fresh chains before it
+ *  prices anything). Resolves either way; the outcome is in sensaDeskStatus(). */
+export async function refreshSensaAndWait(): Promise<void> {
+  if (startSensaRefresh() && running) await running;
+}
+
 function marketOpenNow(now = new Date()): boolean {
   // New York wall-clock time, without a tz database dependency beyond Intl.
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(now);

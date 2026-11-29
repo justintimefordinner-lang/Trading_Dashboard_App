@@ -48,6 +48,13 @@ function readSnapshotFile(): Snapshot {
   return mergeSnapshots(parts);
 }
 
+/** The real snapshot with no request in hand, for background jobs. Null when no
+ *  bridge has written one: a job must never run on the example dataset. */
+export function readLiveSnapshot(): Snapshot | null {
+  const parts = readAllJson<Snapshot>("snapshot.json").filter((s) => s?.data && Array.isArray(s.accounts));
+  return parts.length ? mergeSnapshots(parts) : null;
+}
+
 export async function getSnapshot(): Promise<Snapshot> {
   if (await isExampleMode()) return exampleSnapshot;
   return readSnapshotFile();

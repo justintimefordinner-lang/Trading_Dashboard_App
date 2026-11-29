@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Card, PageHeader, SectionTitle } from "@/components/ui";
 import { Donut, type DonutSlice } from "@/components/charts";
-import { HedgeCountToggle, HighWaterForm, LogNote, RefreshQuotes, VixFuturesForm } from "@/components/HedgeControls";
+import { HedgeCountToggle, HighWaterForm, LogNote, RefreshQuotes, RunRoutineNow, VixFuturesForm } from "@/components/HedgeControls";
 import { ShowAmounts } from "@/components/privacy";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { DataRefresh, FeedBadge } from "@/components/DataRefresh";
@@ -17,15 +17,15 @@ import { HedgeChecklist, type RoutineStep } from "@/components/HedgeChecklist";
 import { SensaTickerLinks } from "@/components/SensaLinks";
 import { getSnapshot } from "@/lib/snapshot";
 import { getSelectedAccount } from "@/lib/account";
-import { getVixSnapshot } from "@/lib/vix-data";
 import { appFeed } from "@/lib/refresh-status";
 import { getClosedLeaps } from "@/lib/leaps-closed";
 import { getClosedSpreads } from "@/lib/spreads-closed";
-import { getHedgeDesk } from "@/lib/hedge-desk";
 import { refreshSensaIfStale, sensaDeskStatus } from "@/lib/sensa-desk";
 import { sensaAuthStatus } from "@/lib/sensa-auth";
-import { MANUAL_VX_DAYS, freshManualVx, readHedgeSettings, type HedgeSettings } from "@/lib/hedge-settings";
-import { marketDay, readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
+import { MANUAL_VX_DAYS } from "@/lib/hedge-settings";
+import { readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
+import { hedgeLogLine, hedgeNeeds, hedgeReading } from "@/lib/hedge-reading";
+import { hedgeDailyStatus } from "@/lib/hedge-daily";
 import { fmtMoney } from "@/lib/calc";
 import {
   BOOK_CAP,
@@ -38,16 +38,6 @@ import {
   SETTING_TONE,
   VXN_ZONES,
   YEARLY_CAP,
-  bookFlags,
-  exposureCeiling,
-  hedgeBook,
-  hedgeBudget,
-  hedgeCover,
-  hedgePlan,
-  hedgeSpend,
-  readDial,
-  realExposure,
-  vxnZone,
   type HedgeLot,
   type HedgeSetting,
   type LadderTone,
@@ -191,75 +181,29 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   const snap = await getSnapshot();
   const example = snap.meta.source === "example";
   const { id, data } = await getSelectedAccount(snap);
-  const vixSnap = getVixSnapshot(example);
   // With a Sensa Market sign-in, top up its data in the background when it is stale.
   // Never awaited: this load reads whatever is on disk.
   if (!example) refreshSensaIfStale();
-  const desk = await getHedgeDesk(example);
   const [closedLongs, closedSpreads] = await Promise.all([getClosedLeaps(), getClosedSpreads()]);
-  const today = new Date();
-
-  const vix = vixSnap?.inputs.vix ?? null;
-  const vxn = vixSnap?.inputs.vxn ?? null;
-  const total = data.summary.totalValue;
-  // What the user has set by hand: the account's high-water mark and the VIX futures.
-  const settings: HedgeSettings = example ? {} : readHedgeSettings();
-  const manualHigh = settings.highWater?.[id] ?? null;
-  const manualVx = freshManualVx(settings);
-  // Best value on record: the snapshot's value history and today. A mark set by hand replaces the history.
-  const recordedHigh = Math.max(total, ...data.valueHistory.map((p) => p.value).filter((v) => Number.isFinite(v)));
-  const high = manualHigh != null ? Math.max(manualHigh, total) : recordedHigh;
-  const drawdown = high > 0 ? Math.max(0, (high - total) / high) : null;
-  // The curve: futures typed in by hand win while fresh, then the bridge's quotes, then Sensa's option-implied pair.
-  const vxFront = manualVx ? manualVx.front : desk.vxFront;
-  const vxNext = manualVx ? manualVx.next : desk.vxNext;
-  const curveFrom: "hand" | "futures" | "options" | null = manualVx ? "hand" : desk.curveFrom;
-
-  const dial = readDial({ vxn, vix, vxFront, vxNext, vix3m: vixSnap?.inputs.vix3m ?? null, drawdown });
-  const live = dial.setting;
-  const setting = sim ?? live;
-  const lots = hedgeBook(data, vix, today);
-  // Closed index-put trades the user has marked as trades, not hedges.
-  const spend = hedgeSpend(lots, closedLongs.closed, closedSpreads.closed, today, new Set(settings.notHedges?.[id] ?? []));
-  const closedCounted = spend.closed.filter((h) => h.counted);
-  const zone = vxnZone(vxn);
-  const exposure = realExposure(data, exposureCeiling(sim ? null : vxn, setting), lots);
-  const flags = bookFlags(lots, total, high);
-  const cover = hedgeCover(lots, exposure, total, high);
-  const budget = setting ? hedgeBudget(setting, total, lots, spend) : null;
-  const plan = setting && budget ? hedgePlan({ setting, spots: desk.spots, chains: desk.chains, gap: dial.gap, vixFuture: vxFront, clip: budget.clip, today }) : null;
-  const jumped = desk.volJump != null && desk.volJump >= 15;
-  const toSell = lots.filter((l) => l.action.tone === "sell").length;
-  const toRoll = lots.filter((l) => l.action.tone === "roll").length;
+  // Everything the page shows is worked out in one place, shared with the daily run
+  // (lib/hedge-daily.ts), so the two cannot disagree.
+  const reading = await hedgeReading({ id, data, example, closedLongs: closedLongs.closed, closedSpreads: closedSpreads.closed, sim });
+  const { desk, vix, vxn, vix3m, total, manualHigh, manualVx, recordedHigh, high, drawdown, vxFront, vxNext, curveFrom, dial, live, setting } = reading;
+  const { lots, spend, closedCounted, zone, exposure, flags, cover, budget, plan, jumped, toSell, toRoll, bookCost, bookValue } = reading;
   const sensaConnected = !example && sensaAuthStatus().connected;
   // Sensa data lost: the saved sign-in was refused (reconnect), or the last fetch failed for another reason.
   const sensaStatus = sensaConnected ? sensaDeskStatus() : null;
   const sensaLost: "login" | "failed" | null = sensaStatus?.refused ? "login" : sensaStatus?.lastError && !sensaStatus.fetching ? "failed" : null;
-  const bookCost = lots.reduce((s, l) => s + l.cost, 0);
-  const bookValue = lots.reduce((s, l) => s + l.value, 0);
 
   // The day's line in the log, always from the live reading, never a simulated one.
-  if (!example && live) {
-    recordHedgeLog({
-      date: marketDay(today),
-      account: id,
-      at: today.toISOString(),
-      setting: live,
-      vxn,
-      vix,
-      gap: dial.gap,
-      curve: dial.signals[2].reading,
-      drawdown,
-      total,
-      spentQuarter: spend.quarter,
-      spentYear: spend.year,
-      bookCost,
-      bookValue,
-      exposure: exposure.pct,
-      toSell,
-    });
-  }
+  // The daily run writes the same line after each close; opening the page refreshes it.
+  const line = example ? null : hedgeLogLine(reading, id);
+  if (line) recordHedgeLog(line);
   const log = example ? [] : readHedgeLog(id).slice(0, 60);
+  const daily = example ? null : hedgeDailyStatus();
+  // What is left for a person, from the live reading (a simulated setting is a preview, not a to-do list).
+  const needs = sim ? [] : hedgeNeeds(reading, log.find((l) => line != null && l.date < line.date)?.setting ?? null);
+  const buyNow = plan != null && budget != null && budget.room > 0 && !jumped && plan.lines.some((l) => l.quote != null && l.quote.ok && l.quote.contracts >= 1);
 
   const exposureParts: (DonutSlice & { note?: string })[] = [
     { label: "Shares", value: exposure.sharesPlain, color: "#3b82f6" },
@@ -285,13 +229,15 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
       text: "Add up real exposure (shares, LEAPS, sold puts) and check it against the ceiling for the setting.",
       now:
         exposure.pct != null && exposure.ceiling != null
-          ? `${pct(exposure.pct)} of the account against a ${pct(exposure.ceiling)} ceiling${exposure.over > 0 ? `: over by ${usd(exposure.over)}` : ""}.`
+          ? `${pct(exposure.pct)} of the account against a ${pct(exposure.ceiling)} ceiling${exposure.over > 0 ? `: over by ${usd(exposure.over)}. Cutting exposure is yours` : ""}.`
           : undefined,
+      mine: exposure.over > 0,
     },
     {
       id: "ladder",
       text: "Run the cash-in ladder on every hedge owned.",
-      now: lots.length === 0 ? "No hedges on." : `${lots.length} hedge${lots.length === 1 ? "" : "s"}: ${toSell} to sell, ${toRoll} to roll.`,
+      now: lots.length === 0 ? "No hedges on." : `${lots.length} hedge${lots.length === 1 ? "" : "s"}: ${toSell} to sell, ${toRoll} to roll.${toSell + toRoll > 0 ? " Placing those orders is yours." : ""}`,
+      mine: toSell + toRoll > 0,
     },
     {
       id: "spend",
@@ -301,9 +247,22 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
     {
       id: "buy",
       text: "If the setting allows new buying, price the standard hedge. If it is under the skip line, buy half, and the other half 2–3 days later.",
-      now: budget ? (budget.room <= 0 ? `Nothing to buy: ${budget.limitedBy ?? "no room left"}.` : `Up to ${usd(budget.clip)} for this piece.`) : undefined,
+      now: !budget
+        ? undefined
+        : budget.room <= 0
+          ? `Priced. Nothing to buy: ${budget.limitedBy ?? "no room left"}.`
+          : jumped
+            ? "Priced. Nothing is bought on a day VIX or VXN jumps more than 15%."
+            : buyNow
+              ? `Priced, and a hedge is under its skip line with up to ${usd(budget.clip)} for this piece. Placing the order is yours.`
+              : `Priced. Up to ${usd(budget.clip)} for this piece, and nothing is under its skip line today.`,
+      mine: buyNow,
     },
-    { id: "log", text: "One line in the log: setting, spend, what was bought, what was sold, hedge profit or loss, drawdown." },
+    {
+      id: "log",
+      text: "One line in the log: setting, spend, what was bought, what was sold, hedge profit or loss, drawdown.",
+      now: line ? "Written for today. The note for what you bought or sold is yours, under Daily log." : undefined,
+    },
   ];
 
   return (
@@ -772,11 +731,44 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
           </p>
         </Card>
 
-        {/* ---- The Friday routine ---- */}
-        <SectionTitle>The Friday routine</SectionTitle>
+        {/* ---- The daily routine ---- */}
+        <SectionTitle>The daily routine</SectionTitle>
         <Card className="px-4 py-3">
-          <HedgeChecklist steps={routine} accountKey={id} />
-          <p className="mt-3 text-[11px] leading-relaxed text-muted">About twenty minutes after Friday&apos;s close, plus one extra look any day VIX or VXN jumps more than 15%.</p>
+          <div className="mb-2 flex items-start justify-between gap-3">
+            <p className="text-[11px] leading-relaxed text-muted">
+              {example
+                ? "On a real account this runs by itself after each weekday's close."
+                : daily?.autoAt
+                  ? `Last ran by itself ${stamp(daily.autoAt)}. Refreshed just now, when this page opened.`
+                  : "Runs by itself after each weekday's close. It has not run yet on this install; this is the reading from just now."}
+            </p>
+            {!example && <RunRoutineNow />}
+          </div>
+          {live && !sim && (
+            <div className={`mb-2 rounded-lg px-3 py-2 text-[12px] leading-relaxed ring-1 ring-inset ${needs.length ? "bg-amber-500/5 ring-amber-500/25" : "bg-emerald-500/5 ring-emerald-500/25"}`}>
+              {needs.length === 0 ? (
+                <span className="text-emerald-200">Nothing needs you today.</span>
+              ) : (
+                <>
+                  <div className="font-semibold text-amber-200">Needs you</div>
+                  <ul className="mt-1 space-y-1">
+                    {needs.map((n) => (
+                      <li key={n} className="flex gap-2">
+                        <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-amber-300" />
+                        <span>{n}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+          <HedgeChecklist steps={routine} ready={live != null} />
+          <p className="mt-3 text-[11px] leading-relaxed text-muted">
+            The playbook runs this after Friday&apos;s close, with an extra look any day VIX or VXN jumps more than 15%. Here it runs about twenty minutes after every
+            weekday&apos;s close (4:20 pm New York time) for each account, and again whenever this page is opened. It works the numbers, runs the ladder, prices the hedge
+            and writes the log line. It never places an order: buying, selling and cutting exposure stay with you.
+          </p>
         </Card>
 
           </>
@@ -853,7 +845,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                 <Row k="VXN" v={vxn != null ? vxn.toFixed(2) : "—"} />
                 <Row k="VIX" v={vix != null ? vix.toFixed(2) : "—"} />
                 <Row k="VXN − VIX gap" v={dial.gap != null ? <span className={dial.techOnly ? "text-amber-300" : ""}>{dial.gap.toFixed(2)}</span> : "—"} />
-                <Row k="3-month VIX" v={vixSnap?.inputs.vix3m != null ? vixSnap.inputs.vix3m.toFixed(2) : "—"} />
+                <Row k="3-month VIX" v={vix3m != null ? vix3m.toFixed(2) : "—"} />
                 <Row k="VIX futures, this month" v={vxFront != null ? vxFront.toFixed(2) : "—"} />
                 <Row k="VIX futures, next month" v={vxNext != null ? vxNext.toFixed(2) : "—"} />
                 <Row
@@ -926,7 +918,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
             <SectionTitle>Daily log</SectionTitle>
             {log.length === 0 ? (
               <Card className="px-4 py-4 text-[12px] leading-relaxed text-muted">
-                {example ? "The log is kept on a real account." : "No lines yet. One is written each day the Hedge Desk is opened with a live reading."}
+                {example ? "The log is kept on a real account." : "No lines yet. One is written after each weekday's close, and whenever the Hedge Desk is opened with a live reading."}
               </Card>
             ) : (
               <Card className="divide-y divide-border">
@@ -935,7 +927,10 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                   return (
                     <div key={l.date} className="px-4 py-3">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="text-sm font-semibold">{day(l.date)}</span>
+                        <span className="text-sm font-semibold">
+                          {day(l.date)}
+                          {l.auto && <span className="ml-2 text-[10px] font-normal text-muted">daily run</span>}
+                        </span>
                         {was && <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${SETTING_TONE[was].chip}`}>{SETTING_LABEL[was]}</span>}
                       </div>
                       <div className="tabular mt-1 text-[11px] leading-relaxed text-muted">
@@ -955,7 +950,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               </Card>
             )}
             <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
-              The numbers on each line are written for you: the day&apos;s line is replaced every time this page is opened, so what stays is the last look of the day. The note is yours, for what was bought and sold. Days the page was not opened have no line.
+              The numbers on each line are written for you: by the daily run about twenty minutes after each weekday&apos;s close, and again every time this page is opened, so what stays is the last look of the day. The note is yours, for what was bought and sold. The Combined View&apos;s line is written only when that view is opened.
             </p>
           </>
         )}

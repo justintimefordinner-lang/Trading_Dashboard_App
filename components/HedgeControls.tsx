@@ -256,3 +256,32 @@ export function HedgeCountToggle({ account, id, counted }: { account: string; id
     </button>
   );
 }
+
+/** Run the routine now instead of waiting for the daily run after the close. */
+export function RunRoutineNow() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function go() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await postJson("/api/hedge/run");
+      router.refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "The routine could not run.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="inline-flex shrink-0 items-center gap-2">
+      {msg && <span className="text-[11px] text-rose-400">{msg}</span>}
+      <button type="button" onClick={go} disabled={busy} className={chipButton}>
+        {busy ? "Running…" : "Run now"}
+      </button>
+    </span>
+  );
+}

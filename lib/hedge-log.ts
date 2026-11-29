@@ -2,10 +2,11 @@
 //
 // The playbook's routine ends with one line in the log: setting, spend, what was
 // bought, what was sold, hedge profit or loss, drawdown. The numbers are written
-// here automatically: each time the Hedge Desk is opened, the day's line for that
-// account is replaced with the current reading, so the line that stays is the last
-// look of the day. What was bought and sold is the one part the page cannot know,
-// so each line carries a note the user can type.
+// here automatically: by the daily run after each weekday's close
+// (lib/hedge-daily.ts), and again each time the Hedge Desk is opened, when the
+// day's line for that account is replaced with the current reading. The line that
+// stays is the last look of the day. What was bought and sold is the one part the
+// page cannot know, so each line carries a note the user can type.
 //
 // Server-only.
 import fs from "node:fs";
@@ -31,6 +32,7 @@ export interface HedgeLogLine {
   bookValue: number;
   exposure: number | null; // real exposure as a share of the account
   toSell: number; // hedges on a sell rung
+  auto?: boolean; // the daily run wrote this day's line, whether or not the page was opened
   note?: string;
 }
 
@@ -67,7 +69,7 @@ export function recordHedgeLog(line: Omit<HedgeLogLine, "note">): void {
   try {
     const all = readAll();
     const i = all.findIndex((l) => l.account === line.account && l.date === line.date);
-    if (i >= 0) all[i] = { ...line, note: all[i].note };
+    if (i >= 0) all[i] = { ...line, auto: line.auto || all[i].auto || undefined, note: all[i].note };
     else all.push(line);
     saveAll(all);
   } catch {
