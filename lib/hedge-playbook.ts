@@ -693,18 +693,23 @@ export function bookFlags(lots: HedgeLot[], totalValue: number, high: number): s
   if (gain <= 0 || totalValue <= 0) return flags;
   const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
   const share = (n: number) => `${(n * 100).toFixed(1)}%`;
+  // `gain` is unrealized: what the hedges still open are worth today, less what was
+  // paid for them. Hedges already closed are not in it.
+  const paid = lots.reduce((s, l) => s + l.cost, 0);
+  const worth = lots.reduce((s, l) => s + l.value, 0);
+  const profit = `Unrealized profit on your open hedges is ${usd(gain)}: they cost ${usd(paid)} and are worth ${usd(worth)} today.`;
   const spreads = lots.filter((l) => l.type === "put-spread");
   if (gain >= 0.025 * totalValue && spreads.length) {
     // Say how much, and which spreads, so the rule reads as an instruction and not a riddle.
     const halves = spreads.map((l) => `${Math.ceil(l.qty / 2)} of ${l.qty} ${l.label}${l.qty === 1 ? "" : "s"}`).join("; ");
     flags.push(
-      `Your hedges together are worth ${usd(gain)} more than you paid for them, which is ${share(gain / totalValue)} of the account. Once that passes 2.5%, the playbook banks some of it: sell half of every put spread, including any that has not doubled on its own. That is ${halves}. A spread already marked "Sell all of it" follows that instead.`,
+      `${profit} That is ${share(gain / totalValue)} of the ${usd(totalValue)} account. At 2.5% or more the playbook takes some of that profit: sell half of every put spread, including any that has not doubled on its own. That is ${halves}. A spread already marked "Sell all of it" follows that instead.`,
     );
   }
   const loss = high - totalValue;
   if (loss > 0.02 * high && gain >= 0.25 * loss) {
     flags.push(
-      `Your hedges are up ${usd(gain)}, which makes back ${share(gain / loss)} of the ${usd(loss)} the account is down from its high. Once they have made back a quarter of the drop, the playbook sells half of the whole hedge book and keeps the other half on.`,
+      `${profit} The account is ${usd(loss)} below its high, so that profit makes back ${share(gain / loss)} of the drop. Once it makes back a quarter, the playbook sells half of the whole hedge book and keeps the other half on.`,
     );
   }
   return flags;
