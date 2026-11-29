@@ -301,6 +301,11 @@ export default async function HedgePage() {
                   : "Not over 8 (4–6 is normal): insurance is split evenly between QQQ and SMH."}
               </p>
             )}
+            {desk.curveFrom === "options" && (
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                The curve uses this month&apos;s and next month&apos;s VIX futures as VIX options price them (Sensa Market), at {desk.vxFront?.toFixed(2)} and {desk.vxNext?.toFixed(2)}.
+              </p>
+            )}
             {dial.curveSource === "proxy" && (
               <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
                 VIX futures are not in the data yet, so the curve is read from VIX against 3-month VIX. That stand-in runs steeper than the futures in calm markets.
@@ -392,8 +397,8 @@ export default async function HedgePage() {
                   <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted" />
                   <span>
                     {desk.asOf
-                      ? `Contracts are priced from the bridge's QQQ and SMH chains as of ${stamp(desk.asOf)}, at the mid plus a third of the bid-ask spread. Check the live quote before placing anything.`
-                      : "The bridge is not carrying the QQQ and SMH put chains yet, so strikes and skip lines are worked from the fund prices alone. Compare the skip line with your broker's quote."}
+                      ? `Contracts are priced from ${desk.chainSource === "sensa" ? "Sensa Market's" : "the Schwab bridge's"} QQQ and SMH chains as of ${stamp(desk.asOf)}, at the mid plus a third of the bid-ask spread. Check the live quote before placing anything.`
+                      : "No QQQ and SMH put chains are in the data yet, so strikes and skip lines are worked from the fund prices alone. Compare the skip line with your broker's quote."}
                   </span>
                 </li>
               </ul>

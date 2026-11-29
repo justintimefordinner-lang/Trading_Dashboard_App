@@ -1,17 +1,25 @@
 // Server-side inputs for the Hedge Desk page that the snapshot does not carry:
 // where QQQ and SMH trade, their put chains, and the VIX futures curve.
 //
-// The bridge writes data/hedge-desk.json alongside its hourly scan (hedge_desk.py).
-// A bridge that predates it leaves the page to work from prices alone: QQQ and SMH
-// from Yahoo, strikes and skip lines in dollars, no priced contracts, and the VIX
-// curve read off VIX against 3-month VIX.
+// Two optional files feed it, in the same shape:
+//   data/hedge-desk.json        the Schwab bridge, alongside its hourly scan (hedge_desk.py)
+//   data/hedge-desk-sensa.json  the trader, from Sensa Market, when a Sensa sign-in exists
+// The bridge's file wins wherever it has something; Sensa's fills the gaps. Its
+// VIX "futures" are worked out from VIX options by put-call parity, since Sensa
+// has no futures feed.
+//
+// With neither file the page works from prices alone: QQQ and SMH from Yahoo,
+// strikes and skip lines in dollars, no priced contracts, and the VIX curve read
+// off VIX against 3-month VIX.
 import fs from "node:fs";
 import path from "node:path";
 import type { DeskChain } from "./hedge-playbook";
 import { getQuantScan } from "./quant";
 import { lastClose } from "./example-market";
 
-export const HEDGE_DESK_PATH = path.join(process.cwd(), "data", "hedge-desk.json");
+const DATA_DIR = path.join(process.cwd(), "data");
+export const HEDGE_DESK_PATH = path.join(DATA_DIR, "hedge-desk.json");
+export const HEDGE_DESK_SENSA_PATH = path.join(DATA_DIR, "hedge-desk-sensa.json");
 
 interface VxQuote {
   sym: string;
@@ -25,13 +33,17 @@ interface HedgeDeskFile {
   vol?: { vixChgPct?: number | null; vxnChgPct?: number | null } | null;
 }
 
+export type DeskSource = "bridge" | "sensa";
+
 export interface HedgeDesk {
-  asOf: string | null; // when the bridge wrote the chains
+  asOf: string | null; // when the chains were written
+  chainSource: DeskSource | null; // who wrote them
   spots: { QQQ: number | null; SMH: number | null };
-  spotSource: "bridge" | "yahoo" | "example" | null;
+  spotSource: DeskSource | "yahoo" | "example" | null;
   chains: { QQQ: DeskChain | null; SMH: DeskChain | null };
   vxFront: number | null; // this month's VIX future
   vxNext: number | null;
+  curveFrom: "futures" | "options" | null; // quoted futures, or implied from VIX options
   volJump: number | null; // the larger of VIX's and VXN's rise today, in percent
 }
 
@@ -39,12 +51,17 @@ export interface HedgeDesk {
 // It lives here, not in that generated file, so a regeneration cannot drop it.
 const EXAMPLE_QQQ = 721.45;
 
-/** Chains older than this are prices from another market; the page drops them. */
+/** A file older than this holds prices from another market; the page drops it. */
 const MAX_AGE_MS = 4 * 86_400_000;
 
-function readFile(): HedgeDeskFile | null {
+/** One source's file, or null when it is missing, unreadable or stale. */
+function load(file: string): { data: HedgeDeskFile; asOf: string } | null {
   try {
-    return JSON.parse(fs.readFileSync(HEDGE_DESK_PATH, "utf8")) as HedgeDeskFile;
+    const data = JSON.parse(fs.readFileSync(file, "utf8")) as HedgeDeskFile;
+    const asOf = data?.meta?.asOf;
+    if (!asOf) return null;
+    const t = Date.parse(asOf);
+    return Number.isFinite(t) && Date.now() - t <= MAX_AGE_MS ? { data, asOf } : null;
   } catch {
     return null;
   }
@@ -83,24 +100,31 @@ export async function getHedgeDesk(example = false): Promise<HedgeDesk> {
   if (example) {
     return {
       asOf: null,
+      chainSource: null,
       spots: { QQQ: EXAMPLE_QQQ, SMH: num(lastClose("SMH")) },
       spotSource: "example",
       chains: { QQQ: null, SMH: null },
       vxFront: null,
       vxNext: null,
+      curveFrom: null,
       volJump: null,
     };
   }
-  const file = readFile();
-  const asOf = file?.meta?.asOf ?? null;
-  const t = asOf ? Date.parse(asOf) : NaN;
-  const fresh = Number.isFinite(t) && Date.now() - t <= MAX_AGE_MS;
-  const chains = {
-    QQQ: fresh ? usableChain(file?.chains?.QQQ) : null,
-    SMH: fresh ? usableChain(file?.chains?.SMH) : null,
-  };
+  const bridge = load(HEDGE_DESK_PATH);
+  const sensa = load(HEDGE_DESK_SENSA_PATH);
+
+  // Chains: both funds from one source, so the two are priced at the same moment.
+  const fromBridge = { QQQ: usableChain(bridge?.data.chains?.QQQ), SMH: usableChain(bridge?.data.chains?.SMH) };
+  const fromSensa = { QQQ: usableChain(sensa?.data.chains?.QQQ), SMH: usableChain(sensa?.data.chains?.SMH) };
+  const count = (c: { QQQ: DeskChain | null; SMH: DeskChain | null }) => (c.QQQ ? 1 : 0) + (c.SMH ? 1 : 0);
+  let chainSource: DeskSource | null = null;
+  if (count(fromBridge) > 0 && count(fromBridge) >= count(fromSensa)) chainSource = "bridge";
+  else if (count(fromSensa) > 0) chainSource = "sensa";
+  const chains = chainSource === "bridge" ? fromBridge : chainSource === "sensa" ? fromSensa : { QQQ: null, SMH: null };
+  const asOf = chainSource === "bridge" ? (bridge?.asOf ?? null) : chainSource === "sensa" ? (sensa?.asOf ?? null) : null;
+
   const spots: HedgeDesk["spots"] = { QQQ: chains.QQQ?.price ?? null, SMH: chains.SMH?.price ?? null };
-  let spotSource: HedgeDesk["spotSource"] = spots.QQQ != null || spots.SMH != null ? "bridge" : null;
+  let spotSource: HedgeDesk["spotSource"] = spots.QQQ != null || spots.SMH != null ? chainSource : null;
   // The hourly scan already carries one hedge chain (SMH unless HEDGE_SYM says otherwise).
   const scanHedge = getQuantScan(false)?.hedge;
   if (scanHedge && (scanHedge.sym === "QQQ" || scanHedge.sym === "SMH") && spots[scanHedge.sym] == null) {
@@ -113,16 +137,29 @@ export async function getHedgeDesk(example = false): Promise<HedgeDesk> {
     if (spots.SMH == null) spots.SMH = s;
     if (spotSource == null && (q != null || s != null)) spotSource = "yahoo";
   }
-  const vixUp = file?.vol?.vixChgPct;
-  const vxnUp = file?.vol?.vxnChgPct;
-  const jumps = [vixUp, vxnUp].filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+
+  // The curve: quoted futures from the bridge first, else the pair implied from VIX options.
+  const pair = (f: HedgeDeskFile | undefined): [number, number] | null => {
+    const front = num(f?.vx?.front?.price);
+    const next = num(f?.vx?.next?.price);
+    return front != null && next != null ? [front, next] : null;
+  };
+  const quoted = pair(bridge?.data);
+  const implied = quoted ? null : pair(sensa?.data);
+  const curve = quoted ?? implied;
+
+  const jumps = [bridge?.data.vol?.vixChgPct, bridge?.data.vol?.vxnChgPct, sensa?.data.vol?.vixChgPct, sensa?.data.vol?.vxnChgPct].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
   return {
-    asOf: fresh ? asOf : null,
+    asOf,
+    chainSource,
     spots,
     spotSource,
     chains,
-    vxFront: fresh ? num(file?.vx?.front?.price) : null,
-    vxNext: fresh ? num(file?.vx?.next?.price) : null,
-    volJump: fresh && jumps.length ? Math.max(...jumps) : null,
+    vxFront: curve ? curve[0] : null,
+    vxNext: curve ? curve[1] : null,
+    curveFrom: quoted ? "futures" : implied ? "options" : null,
+    volJump: jumps.length ? Math.max(...jumps) : null,
   };
 }

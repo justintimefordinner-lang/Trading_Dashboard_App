@@ -23,7 +23,7 @@ built-in demo dataset, so you can explore the whole UI immediately.
   the drawdown, where at least two of the four must agree; this quarter's insurance budget with
   the 5% yearly cap and the 3% limit on the hedge book; the standard hedge for the setting with
   its strikes and skip line in dollars (priced from the QQQ and SMH put chains when the bridge
-  writes `data/hedge-desk.json`); the cash-in ladder over the index puts, put spreads and VIX
+  writes `data/hedge-desk.json`, or the trader writes `data/hedge-desk-sensa.json` from Sensa Market); the cash-in ladder over the index puts, put spreads and VIX
   call spreads already owned; real exposure (shares, LEAPS and sold puts as stock) against its
   ceiling; and the Friday routine as a checklist. Read-only: it places and gates nothing
 - **Chart a Ticker** — on-demand 2-year daily chart for any symbol: candles, Bollinger Bands,
