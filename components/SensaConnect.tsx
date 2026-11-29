@@ -183,14 +183,14 @@ export function SensaConnect() {
               and approve the connection.
             </li>
             <li>
-              The next page won&apos;t load (that&apos;s normal). Copy the <strong>entire address</strong> from the address bar. It starts with{" "}
-              <code className="text-[10px]">http://127.0.0.1:8765/callback?code=…</code>
+              The next page won&apos;t load (that&apos;s normal). Copy the <strong>entire address</strong> from the address bar. It contains{" "}
+              <code className="text-[10px]">127.0.0.1:8765/callback?code=…</code>
             </li>
             <li>Paste it below and finish.</li>
           </ol>
           <textarea
             className={`${inputClass} h-20 font-mono text-[11px]`}
-            placeholder="http://127.0.0.1:8765/callback?code=…&state=…"
+            placeholder="127.0.0.1:8765/callback?code=…&state=…"
             value={redirectUrl}
             onChange={(e) => setRedirectUrl(e.target.value)}
           />

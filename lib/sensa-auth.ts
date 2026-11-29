@@ -151,16 +151,16 @@ export async function startSensaLogin(): Promise<string> {
 export async function finishSensaLogin(pasted: string): Promise<void> {
   const pending = livePending();
   if (!pending) throw new Error("That sign-in link has expired. Start again for a new one.");
-  let params: URLSearchParams;
-  try {
-    params = new URL(pasted.trim()).searchParams;
-  } catch {
-    throw new Error("That is not a full address. Paste everything from the browser's address bar.");
-  }
+  // Only the part after the "?" matters. Phone browsers copy the address without
+  // its "http://", and some people paste just the query, so no form is required:
+  // whatever follows the first "?" (or the whole paste) is read as the parameters.
+  const text = pasted.replace(/s+/g, ""); // a wrapped copy can carry line breaks
+  const mark = text.indexOf("?");
+  const params = new URLSearchParams((mark >= 0 ? text.slice(mark + 1) : text).split("#")[0]);
   const denied = params.get("error");
   if (denied) throw new Error(`Sensa Market did not approve the sign-in (${denied}).`);
   const code = params.get("code");
-  if (!code) throw new Error("That address has no code in it. Paste the address the browser ended on, starting with http://127.0.0.1:8765.");
+  if (!code) throw new Error("That address has no code in it. Paste the address the browser ended on; it contains 127.0.0.1:8765/callback?code=");
   if (params.get("state") !== pending.state) throw new Error("That address belongs to an earlier sign-in attempt. Use the newest link, or start again.");
 
   const id = await clientId();
