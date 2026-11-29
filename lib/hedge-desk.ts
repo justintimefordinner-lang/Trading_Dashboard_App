@@ -51,9 +51,9 @@ export interface HedgeDesk {
   volJump: number | null; // the larger of VIX's and VXN's rise today, in percent
 }
 
-// QQQ's close on the example dataset's date (lib/example-market.ts, 2026-09-18).
+// QQQ's close on the example dataset's date (lib/example-market.ts, 2026-11-27).
 // It lives here, not in that generated file, so a regeneration cannot drop it.
-const EXAMPLE_QQQ = 721.45;
+const EXAMPLE_QQQ = 650.99;
 
 /** A file older than this holds prices from another market; the page drops it. */
 const MAX_AGE_MS = 4 * 86_400_000;

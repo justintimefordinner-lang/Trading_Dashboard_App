@@ -58,13 +58,17 @@ export function exampleChains(spots: { QQQ: number | null; SMH: number | null })
   };
 }
 
-/** This month's and next month's VIX futures: a normal, upward-sloping curve above spot VIX. */
-export const EXAMPLE_VX = { front: +(EXAMPLE_MARKET.vix + 1.85).toFixed(2), next: +(EXAMPLE_MARKET.vix + 2.75).toFixed(2) };
+/** This month's and next month's VIX futures, placed between spot VIX and 3-month VIX
+ *  (a little over half way, and four fifths of the way), so the curve the desk reads
+ *  slopes the way the real term structure did that day: up in a calm market, flat or
+ *  inverted in a stressed one. */
+const VX_GAP = EXAMPLE_MARKET.vix3m - EXAMPLE_MARKET.vix;
+export const EXAMPLE_VX = { front: +(EXAMPLE_MARKET.vix + 0.54 * VX_GAP).toFixed(2), next: +(EXAMPLE_MARKET.vix + 0.8 * VX_GAP).toFixed(2) };
 
 /** The last few weekdays of the log, ending at today's line, so the Daily log tab is not empty. */
 export function exampleHedgeLog(today: Omit<HedgeLogLine, "note"> | null): HedgeLogLine[] {
   if (!today) return [];
-  const notes = ["", "Sold half of the SMH 650/590 put spread at $50.90.", "", "Bought 1 QQQ 640 put at $7.80, a third of this round.", ""];
+  const notes = ["", "Sold half of the SMH 500/455 put spread at $38.70.", "", "Bought 1 QQQ 575 put at $6.71, a third of this round.", ""];
   const lines: HedgeLogLine[] = [{ ...today, auto: true }];
   let back = 0;
   for (let n = 0; n < notes.length; n++) {
