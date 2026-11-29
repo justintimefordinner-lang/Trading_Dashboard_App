@@ -229,3 +229,30 @@ export function LogNote({ account, date, note }: { account: string; date: string
     </form>
   );
 }
+
+/** Whether a closed index-put trade counts as a hedge. A bearish trade looks the
+ *  same in the history, so the user says which is which. */
+export function HedgeCountToggle({ account, id, counted }: { account: string; id: string; counted: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function flip() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await postJson("/api/hedge/settings", { account, notHedge: { id, excluded: counted } });
+      router.refresh();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button type="button" onClick={flip} disabled={busy} className={chipButton} aria-pressed={!counted}>
+      {busy ? "Saving…" : failed ? "Did not save. Try again" : counted ? "Not a hedge" : "Count it as a hedge"}
+    </button>
+  );
+}

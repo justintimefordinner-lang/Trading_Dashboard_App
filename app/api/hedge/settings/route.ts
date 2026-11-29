@@ -1,7 +1,8 @@
-// Save what the user sets by hand on the Hedge Desk: an account's high-water mark
-// and the VIX futures pair. Each field is optional; null clears it.
+// Save what the user sets by hand on the Hedge Desk: an account's high-water mark,
+// the VIX futures pair, and which closed trades were not hedges. Each field is
+// optional; null clears it.
 import { demoBlocked } from "@/lib/demo";
-import { setHighWater, setManualVx } from "@/lib/hedge-settings";
+import { setHighWater, setManualVx, setNotHedge } from "@/lib/hedge-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -10,15 +11,15 @@ const positive = (v: unknown): number | null => (typeof v === "number" && Number
 export async function POST(req: Request) {
   const blocked = demoBlocked();
   if (blocked) return blocked;
-  let body: { account?: unknown; highWater?: unknown; vx?: unknown } = {};
+  let body: { account?: unknown; highWater?: unknown; vx?: unknown; notHedge?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;
   } catch {
     return Response.json({ ok: false, error: "Nothing to save." }, { status: 400 });
   }
+  const account = typeof body.account === "string" ? body.account.slice(0, 80) : "";
   try {
     if ("highWater" in body) {
-      const account = typeof body.account === "string" ? body.account.slice(0, 80) : "";
       if (!account) return Response.json({ ok: false, error: "No account given." }, { status: 400 });
       if (body.highWater == null) {
         setHighWater(account, null);
@@ -27,6 +28,12 @@ export async function POST(req: Request) {
         if (value == null || value > 1e11) return Response.json({ ok: false, error: "Enter the account's best value in dollars." }, { status: 400 });
         setHighWater(account, Math.round(value));
       }
+    }
+    if ("notHedge" in body) {
+      const n = (body.notHedge ?? {}) as { id?: unknown; excluded?: unknown };
+      const id = typeof n.id === "string" ? n.id.slice(0, 200) : "";
+      if (!account || !id) return Response.json({ ok: false, error: "No trade given." }, { status: 400 });
+      setNotHedge(account, id, n.excluded === true);
     }
     if ("vx" in body) {
       if (body.vx == null) {

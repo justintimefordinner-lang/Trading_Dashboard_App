@@ -9,10 +9,10 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Card, PageHeader, SectionTitle } from "@/components/ui";
 import { Donut, type DonutSlice } from "@/components/charts";
-import { HighWaterForm, LogNote, RefreshQuotes, VixFuturesForm } from "@/components/HedgeControls";
+import { HedgeCountToggle, HighWaterForm, LogNote, RefreshQuotes, VixFuturesForm } from "@/components/HedgeControls";
 import { ShowAmounts } from "@/components/privacy";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
-import { DataRefresh } from "@/components/DataRefresh";
+import { DataRefresh, FeedBadge } from "@/components/DataRefresh";
 import { HedgeChecklist, type RoutineStep } from "@/components/HedgeChecklist";
 import { SensaTickerLinks } from "@/components/SensaLinks";
 import { getSnapshot } from "@/lib/snapshot";
@@ -22,7 +22,7 @@ import { appFeed } from "@/lib/refresh-status";
 import { getClosedLeaps } from "@/lib/leaps-closed";
 import { getClosedSpreads } from "@/lib/spreads-closed";
 import { getHedgeDesk } from "@/lib/hedge-desk";
-import { refreshSensaIfStale } from "@/lib/sensa-desk";
+import { refreshSensaIfStale, sensaDeskStatus } from "@/lib/sensa-desk";
 import { sensaAuthStatus } from "@/lib/sensa-auth";
 import { MANUAL_VX_DAYS, freshManualVx, readHedgeSettings, type HedgeSettings } from "@/lib/hedge-settings";
 import { marketDay, readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
@@ -42,6 +42,7 @@ import {
   exposureCeiling,
   hedgeBook,
   hedgeBudget,
+  hedgeCover,
   hedgePlan,
   hedgeSpend,
   readDial,
@@ -128,7 +129,7 @@ const DESK_NUMBERS: [string, string][] = [
   ["Limit prices", "Buy at the mid plus a third of the bid-ask spread. Sell at the mid minus a third. Never chase."],
   ["After a sale", "Half of every profit funds the next round; half stays in cash as protection already collected. It is not spent the same week on more insurance at panic prices. Buy again only on a new low, or when the dial moves back to Calm or Uneasy."],
   ["Stock-equivalents", "A sold put counts as about 30% of the stock (its delta when known). A LEAPS call counts as about 75%. A leveraged fund counts at its leverage."],
-  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge spend: 5% of the account a year, a hard stop until January, counted as what hedges have cost: premium paid for the ones still open, and what the closed ones lost. Premium at risk in the whole hedge book: 3% of the account at any time."],
+  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge spend: 5% of the account a year in premium paid, a hard stop until January. The playbook expects 1.5–2.5% of the account back from cashing hedges in; that lowers the true cost, not the count against the cap. Premium at risk in the whole hedge book: 3% of the account at any time."],
 ];
 
 const WHEEL_RULES: string[] = [
@@ -218,16 +219,22 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   const live = dial.setting;
   const setting = sim ?? live;
   const lots = hedgeBook(data, vix, today);
-  const spend = hedgeSpend(lots, closedLongs.closed, closedSpreads.closed, today);
+  // Closed index-put trades the user has marked as trades, not hedges.
+  const spend = hedgeSpend(lots, closedLongs.closed, closedSpreads.closed, today, new Set(settings.notHedges?.[id] ?? []));
+  const closedCounted = spend.closed.filter((h) => h.counted);
   const zone = vxnZone(vxn);
   const exposure = realExposure(data, exposureCeiling(sim ? null : vxn, setting), lots);
   const flags = bookFlags(lots, total, high);
+  const cover = hedgeCover(lots, exposure, total, high);
   const budget = setting ? hedgeBudget(setting, total, lots, spend) : null;
   const plan = setting && budget ? hedgePlan({ setting, spots: desk.spots, chains: desk.chains, gap: dial.gap, vixFuture: vxFront, clip: budget.clip, today }) : null;
   const jumped = desk.volJump != null && desk.volJump >= 15;
   const toSell = lots.filter((l) => l.action.tone === "sell").length;
   const toRoll = lots.filter((l) => l.action.tone === "roll").length;
   const sensaConnected = !example && sensaAuthStatus().connected;
+  // Sensa data lost: the saved sign-in was refused (reconnect), or the last fetch failed for another reason.
+  const sensaStatus = sensaConnected ? sensaDeskStatus() : null;
+  const sensaLost: "login" | "failed" | null = sensaStatus?.refused ? "login" : sensaStatus?.lastError && !sensaStatus.fetching ? "failed" : null;
   const bookCost = lots.reduce((s, l) => s + l.cost, 0);
   const bookValue = lots.reduce((s, l) => s + l.value, 0);
 
@@ -309,6 +316,8 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               <AccountSwitcher accounts={snap.accounts} selectedId={id} />
               <span>· {live ? `dial at ${SETTING_LABEL[live]}` : "no reading"}</span>
               <DataRefresh status={feed} />
+              {sensaLost === "login" && <FeedBadge kind="login" href="/settings" label="Sensa login needed" title="Sensa Market refused the saved sign-in. Tap to reconnect in Settings." />}
+              {sensaLost === "failed" && <FeedBadge kind="failed" href="/settings" label="Sensa fetch failed" title={sensaStatus?.lastError ?? "The last fetch from Sensa Market failed."} />}
             </span>
           }
           right={
@@ -352,6 +361,19 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
             Simulating {SETTING_LABEL[sim]}: the budget, what to buy and the exposure ceiling are shown as they would be on that setting. The live reading is{" "}
             {live ? SETTING_LABEL[live] : "not available"}, and the four inputs below are live.
           </Card>
+        )}
+
+        {sensaLost && (
+          <Link
+            href="/settings"
+            className={`mt-2 block rounded-2xl px-4 py-2.5 text-[12px] leading-relaxed ring-1 ring-inset ${
+              sensaLost === "login" ? "bg-amber-500/10 text-amber-200 ring-amber-500/30" : "bg-rose-500/5 text-rose-200 ring-rose-500/25"
+            }`}
+          >
+            <span className="font-semibold">{sensaLost === "login" ? "Sensa Market needs a new sign-in." : "The last fetch from Sensa Market failed."}</span>{" "}
+            {desk.asOf && desk.chainSource === "sensa" ? `Option chains and the VIX curve are frozen at ${stamp(desk.asOf)}. ` : "Option chains and the VIX curve are not updating. "}
+            {sensaLost === "login" ? "Reconnect under Settings → Sensa Market connection ›" : `${sensaStatus?.lastError ?? ""} It is retried by itself; check Settings → Sensa Market connection ›`}
+          </Link>
         )}
 
         {/* ---- Tabs ---- */}
@@ -480,7 +502,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                   }
                 />
                 {budget.bonus > 0 && <Row k="Half of this quarter's hedge profit, back in" v={<span className="text-emerald-300">+{usd(budget.bonus)}</span>} />}
-                <Row k="Hedges have cost this quarter" v={usd(budget.spentQuarter)} />
+                <Row k="Spent on hedges this quarter" v={usd(budget.spentQuarter)} />
                 <Row
                   k="Room left this quarter"
                   v={<span className={budget.room > 0 ? "text-emerald-300" : "text-amber-300"}>{usd(budget.room)}</span>}
@@ -504,10 +526,14 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                 <Meter label="This year" used={budget.spentYear} cap={budget.yearlyCap} note={`${pct(YEARLY_CAP)} of the account, a hard stop until January`} />
                 <Meter label="Premium at risk in the hedge book" used={budget.bookCost} cap={budget.bookCap} note={`${pct(BOOK_CAP)} of the account at any time`} />
               </div>
-              {spend.paidYear - spend.year > 0.5 && (
+              {closedCounted.length > 0 && (
                 <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                  {usd(spend.paidYear)} went into hedges this year and {usd(spend.paidYear - spend.year)} of it came back when they were closed, so {usd(spend.year)} counts
-                  against the budget and the caps. A hedge still open counts at what was paid; a closed one counts at what it lost. They are listed under Open hedges.
+                  The budget and the yearly cap count premium paid, whatever came back later, as the playbook does. That includes {usd(closedCounted.reduce((s, h) => s + h.paid, 0))} paid
+                  for {closedCounted.length} closed index-put trade{closedCounted.length === 1 ? "" : "s"}. If any of those were trades and not hedges, mark them under{" "}
+                  <Link href={deskHref("hedges", sim)} scroll={false} className="underline">
+                    Open hedges
+                  </Link>{" "}
+                  and they stop counting.
                 </p>
               )}
               {spend.realizedYear !== 0 && (
@@ -564,6 +590,42 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
 
         {tab === "hedges" && (
           <>
+        {/* ---- How much is hedged ---- */}
+        <SectionTitle>How much is hedged</SectionTitle>
+        <Card className="px-4 py-3">
+          <div className="flex items-baseline justify-between gap-3">
+            <div className={`text-2xl font-bold leading-tight ${cover.count === 0 ? "text-amber-300" : ""}`}>{cover.count === 0 ? "Nothing" : cover.paidPct != null ? pct(cover.paidPct, 2) : "—"}</div>
+            <div className="text-right text-[11px] text-muted">
+              {cover.count === 0 ? "no hedges are on" : "of the account is in hedge premium"}
+              {setting ? (
+                <>
+                  <br />
+                  {SETTING_LABEL[setting]} budgets {pct(BUDGET[setting].lo, 1)}–{pct(budget?.catchUp ? CATCH_UP : BUDGET[setting].hi, 1)} a quarter
+                </>
+              ) : null}
+            </div>
+          </div>
+          <dl className="mt-3 space-y-1.5 border-t border-border pt-3 text-[12px]">
+            <Row k="Hedges on" v={cover.count === 0 ? "none" : `${cover.count} · paid ${usd(cover.paid)} · worth ${usd(cover.value)}`} />
+            <Row k="What the playbook hedges: shares and sold puts" v={`${usd(cover.protects)} · ${share(cover.protects)}`} />
+            <Row
+              k="Most the spreads can pay"
+              v={cover.capped > 0 ? `${usd(cover.capped)}${cover.protects > 0 ? ` · ${pct(cover.capped / cover.protects, 1)} of that` : ""}` : "—"}
+            />
+            {cover.openEnded > 0 && <Row k="Plain puts and VIX calls" v={`${cover.openEnded}, with no cap on what they pay`} />}
+            <Row
+              k="QQQ put spreads for the sold puts"
+              v={<span className={exposure.spreadsHeld < exposure.spreadsNeeded ? "text-amber-300" : ""}>{exposure.spreadsHeld} on · {exposure.spreadsNeeded} called for</span>}
+            />
+            {cover.drop > 0 && <Row k={`Drop from the high (${usd(cover.drop)}) the hedges have made back`} v={cover.dropCovered != null ? pct(cover.dropCovered, 1) : "—"} />}
+          </dl>
+          <p className="mt-2 text-[11px] leading-relaxed text-muted">
+            The playbook has no single &quot;percent hedged&quot;. It sizes insurance by what it costs as a share of the account, checks one QQQ put spread for every $45,000 of
+            sold-put exposure, and leaves the LEAPS unhedged because they shrink their own risk as the market falls. A put spread pays at most its width, so the third
+            line is the ceiling on what the spreads return in a crash, not a forecast.
+          </p>
+        </Card>
+
         {/* ---- Hedges owned ---- */}
         <SectionTitle>Hedges you own</SectionTitle>
         {flags.map((f) => (
@@ -600,28 +662,32 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
             <SectionTitle>Closed this year</SectionTitle>
             <Card className="divide-y divide-border">
               {spend.closed.map((h) => (
-                <div key={h.id} className="px-4 py-2.5">
+                <div key={h.id} className={`px-4 py-2.5 ${h.counted ? "" : "opacity-60"}`}>
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="min-w-0 text-sm font-semibold">
                       {h.label} <span className="font-normal text-muted">×{h.qty}</span>
                     </div>
                     <span className={`tabular shrink-0 text-xs font-semibold ${h.pnl >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{signed(h.pnl)}</span>
                   </div>
-                  <div className="tabular mt-0.5 text-[11px] text-muted">
-                    {day(h.openedAt ?? "")} to {day(h.closedAt ?? "")} · paid {usd(h.paid)} · back {usd(h.back)} · counts {usd(Math.max(0, -h.pnl))}
+                  <div className="mt-1 flex items-center justify-between gap-3">
+                    <div className="tabular text-[11px] text-muted">
+                      {day(h.openedAt ?? "")} to {day(h.closedAt ?? "")} · paid {usd(h.paid)} · back {usd(h.back)}
+                      {h.counted ? "" : " · not counted"}
+                    </div>
+                    {!example && <HedgeCountToggle account={id} id={h.id} counted={h.counted} />}
                   </div>
                 </div>
               ))}
               <div className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[11px] text-muted">
-                <span>All of them</span>
+                <span>Counted as hedges</span>
                 <span className="tabular text-right">
-                  paid {usd(spend.closed.reduce((s, h) => s + h.paid, 0))} · back {usd(spend.closed.reduce((s, h) => s + h.back, 0))} · counts{" "}
-                  {usd(spend.closed.reduce((s, h) => s + Math.max(0, -h.pnl), 0))}
+                  {closedCounted.length} of {spend.closed.length} · paid {usd(closedCounted.reduce((s, h) => s + h.paid, 0))} · back {usd(closedCounted.reduce((s, h) => s + h.back, 0))}
                 </span>
               </div>
             </Card>
             <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
-              These are picked out by what they are, not by why they were bought, so a bearish trade on an index fund lands here too. Each counts against the budget and the yearly cap at what it lost, and nothing if it was sold for what it cost or more.
+              These are picked out by what they are, not by why they were bought: a bearish trade on an index fund looks the same as a hedge. Everything counted here goes
+              against the quarter&apos;s budget and the yearly cap at the premium paid. Mark a trade &quot;Not a hedge&quot; and it stops counting.
             </p>
           </>
         )}

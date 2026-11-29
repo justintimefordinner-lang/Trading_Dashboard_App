@@ -67,6 +67,22 @@ function KeyIcon({ className = "" }: { className?: string }) {
   );
 }
 
+/** The same badge the Schwab feed shows, for another feed that has stopped: a key
+ *  when a sign-in is needed, a warning when a fetch failed. Links to where it is fixed. */
+export function FeedBadge({ kind, href, label, title }: { kind: "login" | "failed"; href: string; label: string; title: string }) {
+  return (
+    <Link
+      href={href}
+      title={title}
+      className={`ml-1.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 align-middle text-[9px] font-semibold tabular ${
+        kind === "login" ? "bg-amber-500/20 text-amber-200 active:bg-amber-500/30" : "bg-rose-500/20 text-rose-200 active:bg-rose-500/30"
+      }`}
+    >
+      {kind === "login" ? <KeyIcon /> : <WarningIcon />} {label}
+    </Link>
+  );
+}
+
 function relativeTime(iso: string, nowMs: number): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return "";

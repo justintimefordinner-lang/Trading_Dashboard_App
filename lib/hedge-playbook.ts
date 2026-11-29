@@ -402,61 +402,67 @@ export interface ClosedHedge {
   paid: number; // premium paid at the open
   back: number; // what came back at the close (0 when it expired worthless)
   pnl: number;
+  counted: boolean; // false once the user has marked it "not a hedge"
 }
 
 export interface HedgeSpend {
-  quarter: number; // what hedges opened this calendar quarter have cost: see hedgeSpend
+  quarter: number; // premium paid for hedges opened this calendar quarter
   year: number; // …this calendar year
-  paidYear: number; // premium paid for hedges opened this year, before anything came back
   realizedYear: number; // profit or loss on hedges closed this year
   realizedQuarter: number; // …and on those closed this quarter
-  wonQuarter: number; // profit on the winners closed this quarter (the losers are already in the cost)
+  wonQuarter: number; // profit on the winners closed this quarter: half of every win goes back in
   undated: number; // open hedges with no open date (counted in the year, not the quarter)
-  closed: ClosedHedge[]; // hedges opened or closed this year, newest close first
+  closed: ClosedHedge[]; // index puts and put spreads opened or closed this year, newest close first
 }
 
-/** What hedges have cost this quarter and this year, which is what the budget and
- *  the yearly cap are measured against.
+/** What has gone into hedges this quarter and this year: the ones still open plus
+ *  the ones the broker history shows closed.
  *
- *  A hedge still open counts at the premium paid, all of it at risk. A closed one
- *  counts at what it lost: premium paid less what came back, never below zero. So a
- *  hedge sold for what it cost has spent nothing, and one that expired worthless has
- *  spent all of it. Counting premium paid alone would let a few round trips use up
- *  the year's cap while costing the account almost nothing. */
-export function hedgeSpend(lots: HedgeLot[], closedLongs: ClosedLeap[], closedSpreads: ClosedSpread[], today: Date = new Date()): HedgeSpend {
+ *  This is premium paid, whatever came back later. The playbook budgets "about
+ *  $5,000 a year" per $100,000, "expects to get $1,500–$2,500 of that back", and
+ *  stops buying "when it is spent": the cap is on the spending, not on the net cost.
+ *
+ *  A closed trade is picked out by what it is (a put or bought put spread on an
+ *  index fund, a call on VIX), not by why it was bought. `notHedges` holds the ids
+ *  the user has marked as trades; those are listed but count toward nothing. */
+export function hedgeSpend(
+  lots: HedgeLot[],
+  closedLongs: ClosedLeap[],
+  closedSpreads: ClosedSpread[],
+  today: Date = new Date(),
+  notHedges: ReadonlySet<string> = new Set(),
+): HedgeSpend {
   const y = today.getUTCFullYear();
   const yearStart = `${y}-01-01`;
   const qMonth = Math.floor(today.getUTCMonth() / 3) * 3 + 1;
   const quarterStart = `${y}-${String(qMonth).padStart(2, "0")}-01`;
-  const out: HedgeSpend = { quarter: 0, year: 0, paidYear: 0, realizedYear: 0, realizedQuarter: 0, wonQuarter: 0, undated: 0, closed: [] };
-  const add = (openedAt: string | null | undefined, paid: number, cost: number, open: boolean) => {
+  const out: HedgeSpend = { quarter: 0, year: 0, realizedYear: 0, realizedQuarter: 0, wonQuarter: 0, undated: 0, closed: [] };
+  const add = (openedAt: string | null | undefined, cost: number, open: boolean) => {
     const d = (openedAt ?? "").slice(0, 10);
     if (!d) {
       if (open) out.undated += 1;
       out.year += cost;
-      out.paidYear += paid;
       return;
     }
-    if (d >= yearStart) {
-      out.year += cost;
-      out.paidYear += paid;
-    }
+    if (d >= yearStart) out.year += cost;
     if (d >= quarterStart) out.quarter += cost;
   };
-  for (const l of lots) add(l.openedAt, l.cost, l.cost, true);
+  for (const l of lots) add(l.openedAt, l.cost, true);
   const isHedge = (symbol: string, optionType: "call" | "put") => {
     const s = hedgeSym(symbol);
     return s != null && (s === "VIX" ? optionType === "call" : optionType === "put");
   };
-  const close = (h: ClosedHedge) => {
-    add(h.openedAt, h.paid, Math.max(0, -h.pnl), false);
+  const close = (h: Omit<ClosedHedge, "counted">) => {
+    const counted = !notHedges.has(h.id);
     const d = (h.closedAt ?? "").slice(0, 10);
+    if (d >= yearStart || (h.openedAt ?? "").slice(0, 10) >= yearStart) out.closed.push({ ...h, counted });
+    if (!counted) return;
+    add(h.openedAt, h.paid, false);
     if (d >= yearStart) out.realizedYear += h.pnl;
     if (d >= quarterStart) {
       out.realizedQuarter += h.pnl;
       out.wonQuarter += Math.max(0, h.pnl);
     }
-    if (d >= yearStart || (h.openedAt ?? "").slice(0, 10) >= yearStart) out.closed.push(h);
   };
   for (const c of closedLongs) {
     if (!isHedge(c.symbol, c.optionType)) continue;
@@ -659,6 +665,41 @@ export function bookFlags(lots: HedgeLot[], totalValue: number, high: number): s
   const loss = high - totalValue;
   if (loss > 0.02 * high && gain >= 0.25 * loss) flags.push("The hedges have covered a quarter of the drop from the high: sell half of the book and keep half.");
   return flags;
+}
+
+/** How much is hedged, in the measures the playbook itself uses. It sizes hedges by
+ *  what they cost as a share of the account, never as a share of the stock they
+ *  cover, so there is no single "percent hedged". */
+export interface HedgeCover {
+  count: number;
+  paid: number; // premium paid for the hedges on
+  value: number; // what they are worth now
+  paidPct: number | null; // paid, as a share of the account
+  capped: number; // the most the spreads can pay: every one at its full width
+  openEnded: number; // plain puts and lone VIX calls, which have no cap on what they pay
+  protects: number; // shares and sold puts in stock terms: what the playbook hedges (it leaves the LEAPS out)
+  gain: number; // value less paid
+  drop: number; // dollars the account is below its high
+  dropCovered: number | null; // gain as a share of the drop
+}
+
+export function hedgeCover(lots: HedgeLot[], exposure: Exposure, totalValue: number, high: number): HedgeCover {
+  const paid = lots.reduce((s, l) => s + l.cost, 0);
+  const value = lots.reduce((s, l) => s + l.value, 0);
+  const drop = Math.max(0, high - totalValue);
+  const gain = value - paid;
+  return {
+    count: lots.length,
+    paid,
+    value,
+    paidPct: totalValue > 0 ? paid / totalValue : null,
+    capped: lots.reduce((s, l) => s + (l.width != null ? l.width * 100 * l.qty : 0), 0),
+    openEnded: lots.filter((l) => l.width == null).length,
+    protects: Math.max(0, exposure.shares + exposure.soldPuts),
+    gain,
+    drop,
+    dropCovered: drop > 0 ? Math.max(0, gain) / drop : null,
+  };
 }
 
 // ---------------------------------------------------------------------------

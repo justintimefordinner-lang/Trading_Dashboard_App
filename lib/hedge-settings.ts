@@ -2,7 +2,9 @@
 //   * a high-water mark per account, for when the account's true peak predates
 //     the value history the bridge has recorded;
 //   * this month's and next month's VIX futures, for installs with no feed for
-//     them. A hand entry goes stale: after MANUAL_VX_DAYS it is ignored.
+//     them. A hand entry goes stale: after MANUAL_VX_DAYS it is ignored;
+//   * the closed index-put trades the user has marked "not a hedge", so they stop
+//     counting toward the hedge budget.
 // Nothing here is secret. Server-only.
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +20,7 @@ export interface ManualVx {
 export interface HedgeSettings {
   highWater?: Record<string, number>; // account id -> dollars
   vx?: ManualVx | null;
+  notHedges?: Record<string, string[]>; // account id -> closed trades the user says were not hedges
 }
 
 export function readHedgeSettings(): HedgeSettings {
@@ -50,6 +53,18 @@ export function setHighWater(accountId: string, value: number | null): void {
   if (value == null) delete marks[accountId];
   else marks[accountId] = value;
   save({ ...s, highWater: marks });
+}
+
+/** Mark a closed trade as not a hedge (true), or count it again (false). */
+export function setNotHedge(accountId: string, hedgeId: string, excluded: boolean): void {
+  const s = readHedgeSettings();
+  const all: Record<string, string[]> = { ...(s.notHedges ?? {}) };
+  const ids = new Set(all[accountId] ?? []);
+  if (excluded) ids.add(hedgeId);
+  else ids.delete(hedgeId);
+  if (ids.size) all[accountId] = [...ids].slice(-500);
+  else delete all[accountId];
+  save({ ...s, notHedges: all });
 }
 
 /** Set or clear (null) the hand-entered VIX futures. */
