@@ -154,7 +154,7 @@ export async function finishSensaLogin(pasted: string): Promise<void> {
   // Only the part after the "?" matters. Phone browsers copy the address without
   // its "http://", and some people paste just the query, so no form is required:
   // whatever follows the first "?" (or the whole paste) is read as the parameters.
-  const text = pasted.replace(/s+/g, ""); // a wrapped copy can carry line breaks
+  const text = pasted.replace(/\s+/g, ""); // a wrapped copy can carry line breaks
   const mark = text.indexOf("?");
   const params = new URLSearchParams((mark >= 0 ? text.slice(mark + 1) : text).split("#")[0]);
   const denied = params.get("error");
