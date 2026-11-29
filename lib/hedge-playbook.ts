@@ -691,9 +691,22 @@ export function bookFlags(lots: HedgeLot[], totalValue: number, high: number): s
   const flags: string[] = [];
   const gain = lots.reduce((s, l) => s + (l.value - l.cost), 0);
   if (gain <= 0 || totalValue <= 0) return flags;
-  if (gain >= 0.025 * totalValue && lots.some((l) => l.type === "put-spread")) flags.push("The hedges are up 2.5% of the account or more: sell half of each put spread, even one that has not doubled.");
+  const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+  const share = (n: number) => `${(n * 100).toFixed(1)}%`;
+  const spreads = lots.filter((l) => l.type === "put-spread");
+  if (gain >= 0.025 * totalValue && spreads.length) {
+    // Say how much, and which spreads, so the rule reads as an instruction and not a riddle.
+    const halves = spreads.map((l) => `${Math.ceil(l.qty / 2)} of ${l.qty} ${l.label}${l.qty === 1 ? "" : "s"}`).join("; ");
+    flags.push(
+      `Your hedges together are worth ${usd(gain)} more than you paid for them, which is ${share(gain / totalValue)} of the account. Once that passes 2.5%, the playbook banks some of it: sell half of every put spread, including any that has not doubled on its own. That is ${halves}. A spread already marked "Sell all of it" follows that instead.`,
+    );
+  }
   const loss = high - totalValue;
-  if (loss > 0.02 * high && gain >= 0.25 * loss) flags.push("The hedges have covered a quarter of the drop from the high: sell half of the book and keep half.");
+  if (loss > 0.02 * high && gain >= 0.25 * loss) {
+    flags.push(
+      `Your hedges are up ${usd(gain)}, which makes back ${share(gain / loss)} of the ${usd(loss)} the account is down from its high. Once they have made back a quarter of the drop, the playbook sells half of the whole hedge book and keeps the other half on.`,
+    );
+  }
   return flags;
 }
 
