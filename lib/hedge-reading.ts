@@ -157,7 +157,11 @@ export function hedgeNeeds(r: HedgeReading, previousSetting: string | null = nul
       const q = line.quote;
       if (!q || !q.ok || q.contracts < 1) continue;
       const strikes = q.shortStrike != null ? `${q.longStrike}/${q.shortStrike} put spread` : `${q.longStrike} put`;
-      out.push(`${line.title}: under the skip line. ${q.contracts} of the ${q.exp} ${strikes} at a $${q.price.toFixed(2)} limit is ${money(q.cost)}.`);
+      const expires = new Date(`${q.exp}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+      const skip = line.maxPrice != null ? ` That is under the $${line.maxPrice.toFixed(2)} skip line, so this piece is a buy.` : "";
+      out.push(
+        `Buy ${q.contracts} ${line.sym} ${strikes}${q.contracts === 1 ? "" : "s"} expiring ${expires}, with a limit of $${q.price.toFixed(2)} a share: ${money(q.cost)} in all.${skip}`,
+      );
     }
   }
   if (r.exposure.over > 0 && r.exposure.ceiling != null) {
