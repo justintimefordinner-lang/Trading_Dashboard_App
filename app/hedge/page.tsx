@@ -26,12 +26,15 @@ import { MANUAL_VX_DAYS } from "@/lib/hedge-settings";
 import { readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
 import { hedgeLogLine, hedgeNeeds, hedgeReading } from "@/lib/hedge-reading";
 import { hedgeDailyStatus } from "@/lib/hedge-daily";
+import { exampleHedgeLog } from "@/lib/example-hedge";
 import { fmtMoney } from "@/lib/calc";
 import {
   BOOK_CAP,
   BUDGET,
   CATCH_UP,
   CLIPS,
+  CRASH_FALL,
+  CRASH_VIX,
   SETTINGS,
   SETTING_DOES,
   SETTING_LABEL,
@@ -199,7 +202,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   // The daily run writes the same line after each close; opening the page refreshes it.
   const line = example ? null : hedgeLogLine(reading, id);
   if (line) recordHedgeLog(line);
-  const log = example ? [] : readHedgeLog(id).slice(0, 60);
+  const log = example ? exampleHedgeLog(hedgeLogLine(reading, id)) : readHedgeLog(id).slice(0, 60);
   const daily = example ? null : hedgeDailyStatus();
   // What is left for a person, from the live reading (a simulated setting is a preview, not a to-do list).
   const needs = sim ? [] : hedgeNeeds(reading, log.find((l) => line != null && l.date < line.date)?.setting ?? null);
@@ -532,7 +535,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                   <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted" />
                   <span>
                     {desk.asOf
-                      ? `Contracts are priced from ${desk.chainSource === "sensa" ? "Sensa Market's" : "the Schwab bridge's"} QQQ and SMH chains as of ${stamp(desk.asOf)}, at the mid plus a third of the bid-ask spread. Check the live quote before placing anything.`
+                      ? `Contracts are priced from ${desk.chainSource === "example" ? "worked-out example" : desk.chainSource === "sensa" ? "Sensa Market's" : "the Schwab bridge's"} QQQ and SMH chains as of ${stamp(desk.asOf)}, at the mid plus a third of the bid-ask spread. Check the live quote before placing anything.`
                       : "No QQQ and SMH put chains are in the data yet, so strikes and skip lines are worked from the fund prices alone. Compare the skip line with your broker's quote, or connect Sensa Market in Settings to have contracts priced here."}
                   </span>
                 </li>
@@ -577,12 +580,17 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               k="QQQ put spreads for the sold puts"
               v={<span className={exposure.spreadsHeld < exposure.spreadsNeeded ? "text-amber-300" : ""}>{exposure.spreadsHeld} on · {exposure.spreadsNeeded} called for</span>}
             />
+            <Row
+              k={`Protected in a ${pct(CRASH_FALL)} fall, with VIX at ${CRASH_VIX}`}
+              v={cover.protectedPct != null ? `${pct(cover.protectedPct)} · pays ${usd(cover.crashPays)} of a ${usd(cover.crashLoss)} loss` : "—"}
+            />
             {cover.drop > 0 && <Row k={`Drop from the high (${usd(cover.drop)}) the hedges have made back`} v={cover.dropCovered != null ? pct(cover.dropCovered, 1) : "—"} />}
           </dl>
           <p className="mt-2 text-[11px] leading-relaxed text-muted">
             The playbook has no single &quot;percent hedged&quot;. It sizes insurance by what it costs as a share of the account, checks one QQQ put spread for every $45,000 of
-            sold-put exposure, and leaves the LEAPS unhedged because they shrink their own risk as the market falls. A put spread pays at most its width, so the third
-            line is the ceiling on what the spreads return in a crash, not a forecast.
+            sold-put exposure, and leaves the LEAPS unhedged because they shrink their own risk as the market falls. &quot;Most the spreads can pay&quot; is every spread at
+            its full width: a ceiling, not a forecast. &quot;Protected&quot; is the figure on the Home screen: what every hedge would be worth at expiry after that fall, as a share
+            of what real exposure would lose in it. It leaves out the extra a hedge is worth while fear is high, so it reads low. It is an estimate, not a guarantee.
           </p>
         </Card>
 
@@ -870,7 +878,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                   k="Fund prices from"
                   v={desk.spotSource === "bridge" ? "the Schwab bridge" : desk.spotSource === "sensa" ? "Sensa Market" : desk.spotSource === "yahoo" ? "Yahoo Finance" : desk.spotSource === "example" ? "the example data" : "—"}
                 />
-                <Row k="Put chains" v={desk.asOf ? `${desk.chainSource === "sensa" ? "Sensa Market" : "Schwab bridge"}, ${stamp(desk.asOf)}` : "none yet"} />
+                <Row k="Put chains" v={desk.asOf ? `${desk.chainSource === "example" ? "Example chains, worked out not quoted" : desk.chainSource === "sensa" ? "Sensa Market" : "Schwab bridge"}, ${stamp(desk.asOf)}` : "none yet"} />
                 <Row k="Largest rise in VIX or VXN today" v={desk.volJump != null ? <span className={jumped ? "text-rose-300" : ""}>{desk.volJump.toFixed(1)}%</span> : "—"} />
                 <Row
                   k="Sensa Market"
@@ -946,7 +954,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                         {l.exposure != null ? pct(l.exposure, 1) : "—"}
                         {l.toSell > 0 ? ` · ${l.toSell} to sell` : ""}
                       </div>
-                      <LogNote account={id} date={l.date} note={l.note ?? ""} />
+                      {example ? l.note ? <p className="mt-1.5 text-[12px] leading-relaxed">{l.note}</p> : null : <LogNote account={id} date={l.date} note={l.note ?? ""} />}
                     </div>
                   );
                 })}

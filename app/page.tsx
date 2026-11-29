@@ -24,6 +24,7 @@ import { isRegularSession } from "@/lib/market-hours";
 import { appFeed } from "@/lib/refresh-status";
 import { DataRefresh } from "@/components/DataRefresh";
 import { assessVix, REGIME_COLORS } from "@/lib/vix";
+import { CRASH_FALL, CRASH_VIX, hedgeBook, hedgeCover, realExposure } from "@/lib/hedge-playbook";
 import {
   cspCollateral,
   equityPnl,
@@ -63,6 +64,11 @@ export default async function HomePage() {
   const example = meta.source === "example";
   const vixSnap = getVixSnapshot(example);
   const vix = vixSnap ? assessVix(vixSnap) : null;
+  // "Protected": what the index hedges would pay at expiry after a 20% fall, as a
+  // share of what the account's real exposure would lose in it (the Hedge Desk's
+  // own figure, lib/hedge-playbook.ts hedgeCover). An estimate, not a guarantee.
+  const hedgeLots = hedgeBook(data, vixSnap?.inputs.vix ?? null);
+  const cover = hedgeCover(hedgeLots, realExposure(data, null, hedgeLots), summary.totalValue, summary.totalValue);
   // Latest BTC spot for the header stat stack. Null (offline / slow / example off)
   // just drops the line — see lib/btc-data.ts.
   const btc = await getBtcQuote();
@@ -212,6 +218,21 @@ export default async function HomePage() {
         valueHistory={valueHistory}
         trailingDelta={last - first}
         trendPct={trendPct}
+        beside={
+          cover.protectedPct != null ? (
+            <Link
+              href="/hedge?tab=hedges"
+              title={`What the hedges on would pay at expiry after a ${Math.round(CRASH_FALL * 100)}% fall with VIX at ${CRASH_VIX}, as a share of what real exposure would lose in it. An estimate from the Hedge Desk.`}
+              className="mb-0.5 shrink-0 text-right active:opacity-80"
+            >
+              <div className="text-[10px] uppercase tracking-wide text-muted">Protected</div>
+              <div className={`tabular text-xl font-bold leading-tight ${cover.protectedPct >= 0.005 ? "text-emerald-300" : "text-amber-300"}`}>
+                {Math.round(cover.protectedPct * 100)}%
+              </div>
+              <div className="text-[10px] leading-tight text-muted">of a {Math.round(CRASH_FALL * 100)}% crash ›</div>
+            </Link>
+          ) : undefined
+        }
       />
 
       {/* Balances — Stocks/Options/Crypto drill into their summaries */}

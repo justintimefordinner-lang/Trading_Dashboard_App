@@ -209,6 +209,9 @@ export interface HedgeLot {
   multiple: number | null; // value ÷ cost
   width: number | null; // spreads: $ between the strikes, per share
   widthPct: number | null; // spreads: value as a share of the most it can pay
+  longStrike: number; // the bought strike
+  shortStrike: number | null; // the sold strike, on a spread
+  spot: number | null; // where the underlying trades (the VIX level is not carried here)
   openedAt: string | null;
   action: { tone: LadderTone; text: string; why: string };
 }
@@ -364,6 +367,9 @@ export function hedgeBook(data: AccountData, vix: number | null, today: Date = n
       multiple: cost > 0 ? value / cost : null,
       width,
       widthPct: width != null && width > 0 ? value / (width * 100 * r.qty) : null,
+      longStrike: r.long.strike,
+      shortStrike: r.short ? r.short.strike : null,
+      spot: r.type === "put" || r.type === "put-spread" ? (r.long.underlyingPrice ?? null) : null,
       openedAt: r.long.openedAt ?? (r.short ? (r.short.openedAt ?? null) : null),
       action: ladder(r, cost, value, dte, vix, today),
     };
@@ -705,6 +711,25 @@ export interface HedgeCover {
   gain: number; // value less paid
   drop: number; // dollars the account is below its high
   dropCovered: number | null; // gain as a share of the drop
+  crashPays: number; // what the hedges are worth at expiry after a CRASH_FALL drop, with VIX at CRASH_VIX
+  crashLoss: number; // what real exposure loses in that drop
+  protectedPct: number | null; // crashPays as a share of crashLoss, capped at 1
+}
+
+/** The drop the "protected" figure assumes: 20%, the crisis spread's lower strike,
+ *  with VIX at 40, the level the exit rules key on. */
+export const CRASH_FALL = 0.2;
+export const CRASH_VIX = 40;
+
+/** What one hedge pays at expiry in that drop. Intrinsic value only, so it leaves
+ *  out the extra a hedge is worth while fear is high and time remains. */
+function crashPayoff(l: HedgeLot): number {
+  const put = (strike: number | null, at: number) => (strike != null ? Math.max(0, strike - at) : 0);
+  const call = (strike: number | null, at: number) => (strike != null ? Math.max(0, at - strike) : 0);
+  if (l.type === "vix-call" || l.type === "vix-call-spread") return (call(l.longStrike, CRASH_VIX) - call(l.shortStrike, CRASH_VIX)) * 100 * l.qty;
+  if (l.spot == null) return 0;
+  const at = l.spot * (1 - CRASH_FALL);
+  return Math.max(0, put(l.longStrike, at) - put(l.shortStrike, at)) * 100 * l.qty;
 }
 
 export function hedgeCover(lots: HedgeLot[], exposure: Exposure, totalValue: number, high: number): HedgeCover {
@@ -712,6 +737,8 @@ export function hedgeCover(lots: HedgeLot[], exposure: Exposure, totalValue: num
   const value = lots.reduce((s, l) => s + l.value, 0);
   const drop = Math.max(0, high - totalValue);
   const gain = value - paid;
+  const crashPays = lots.reduce((s, l) => s + crashPayoff(l), 0);
+  const crashLoss = Math.max(0, exposure.total) * CRASH_FALL;
   return {
     count: lots.length,
     paid,
@@ -723,6 +750,9 @@ export function hedgeCover(lots: HedgeLot[], exposure: Exposure, totalValue: num
     gain,
     drop,
     dropCovered: drop > 0 ? Math.max(0, gain) / drop : null,
+    crashPays,
+    crashLoss,
+    protectedPct: crashLoss > 0 ? Math.min(1, crashPays / crashLoss) : null,
   };
 }
 

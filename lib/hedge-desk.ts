@@ -16,6 +16,7 @@ import path from "node:path";
 import type { DeskChain } from "./hedge-playbook";
 import { getQuantScan } from "./quant";
 import { lastClose } from "./example-market";
+import { EXAMPLE_VX, exampleChains } from "./example-hedge";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 export const HEDGE_DESK_PATH = path.join(DATA_DIR, "hedge-desk.json");
@@ -34,16 +35,19 @@ interface HedgeDeskFile {
 }
 
 export type DeskSource = "bridge" | "sensa";
+/** Who wrote the chains on screen: a real source, or the worked-out example chains. */
+export type ChainSource = DeskSource | "example";
 
 export interface HedgeDesk {
   asOf: string | null; // when the chains were written
-  chainSource: DeskSource | null; // who wrote them
+  chainSource: ChainSource | null; // who wrote them
   spots: { QQQ: number | null; SMH: number | null };
   spotSource: DeskSource | "yahoo" | "example" | null;
   chains: { QQQ: DeskChain | null; SMH: DeskChain | null };
   vxFront: number | null; // this month's VIX future
   vxNext: number | null;
   curveFrom: "futures" | "options" | null; // quoted futures, or implied from VIX options
+  curveExample?: boolean; // the futures pair is the example one
   volJump: number | null; // the larger of VIX's and VXN's rise today, in percent
 }
 
@@ -98,16 +102,20 @@ async function yahooSpot(symbol: string): Promise<number | null> {
 
 export async function getHedgeDesk(example = false): Promise<HedgeDesk> {
   if (example) {
+    // Worked-out chains and a futures pair (lib/example-hedge.ts), so the example
+    // desk prices its hedges and reads its curve the way a connected one does.
+    const spots = { QQQ: EXAMPLE_QQQ, SMH: num(lastClose("SMH")) };
     return {
-      asOf: null,
-      chainSource: null,
-      spots: { QQQ: EXAMPLE_QQQ, SMH: num(lastClose("SMH")) },
+      asOf: new Date().toISOString(),
+      chainSource: "example",
+      spots,
       spotSource: "example",
-      chains: { QQQ: null, SMH: null },
-      vxFront: null,
-      vxNext: null,
-      curveFrom: null,
-      volJump: null,
+      chains: exampleChains(spots),
+      vxFront: EXAMPLE_VX.front,
+      vxNext: EXAMPLE_VX.next,
+      curveFrom: "futures",
+      curveExample: true,
+      volJump: 0.6,
     };
   }
   const bridge = load(HEDGE_DESK_PATH);

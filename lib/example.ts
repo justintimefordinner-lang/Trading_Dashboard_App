@@ -48,15 +48,15 @@ export const exampleSnapshot: Snapshot = {
       // equityValue tracks the holdings below (qty x price), and the four buckets sum
       // to totalValue so the allocation donut reconciles.
       //
-      // totalValue is set so free cash lands at 18% of the account: the app derives
+      // totalValue is set so free cash lands near 20% of the account: the app derives
       // that slice as total minus everything deployed (equities, LEAP/hedge value, CSP
       // collateral, spread risk, crypto), which here comes to ~539k. The cash line
       // itself also covers the ~288k of collateral those thirteen puts secure — a
       // cash-secured book that showed less cash than collateral would misrepresent it.
       summary: {
-        totalValue: 675830,
+        totalValue: 705175,
         equityValue: 220880,
-        optionsValue: -1117,
+        optionsValue: 28228,
         cryptoValue: 25606,
         cash: 430461,
         buyingPower: 370000,
@@ -169,6 +169,29 @@ export const exampleSnapshot: Snapshot = {
         { id: "ex-o8", kind: "put-spread", symbol: "GOOGL", optionType: "put", side: "long", qty: 1, strike: 320, expiration: isoDay(34), entryPerShare: 7.30, mark: 4.96, delta: -0.19, gamma: 0.004, vega: 0.48, theta: -0.11, iv: 0.33, breakeven: 312.70, underlyingPrice: 349.54, underlyingChange: 2.21, underlyingClose: 347.33, underlyingLive: 349.54, dayValueChange: -42.0, bbSigma: 0.1, openedAt: isoDay(-39) },
         { id: "ex-o9", kind: "call-spread", symbol: "NVDA", optionType: "call", side: "short", qty: 2, strike: 235, expiration: isoDay(34), entryPerShare: 8.69, mark: 7.14, delta: 0.38, gamma: 0.006, vega: 0.55, theta: 0.14, iv: 0.45, breakeven: 243.69, underlyingPrice: 222.27, underlyingChange: 2.93, underlyingClose: 219.34, underlyingLive: 222.27, dayValueChange: -222.7, bbSigma: 0.7, chanceOfProfitShort: 0.62, openedAt: isoDay(-51) },
         { id: "ex-o10", kind: "call-spread", symbol: "NVDA", optionType: "call", side: "long", qty: 2, strike: 250, expiration: isoDay(34), entryPerShare: 5.28, mark: 4.19, delta: 0.27, gamma: 0.005, vega: 0.47, theta: -0.10, iv: 0.47, breakeven: 255.28, underlyingPrice: 222.27, underlyingChange: 2.93, underlyingClose: 219.34, underlyingLive: 222.27, dayValueChange: 158.2, bbSigma: 0.7, openedAt: isoDay(-51) },
+        // The hedge book, for the Hedge Desk: index puts, bought put spreads and a VIX
+        // call spread, one on each rung of the playbook's cash-in ladder so every kind
+        // of recommendation shows. SMH has fallen from the 650s to 573 since these were
+        // bought, which is why the chip hedges are the ones paying.
+        //   SMH 650/590 spread — worth 88% of its width            → "Sell all of it"
+        //   QQQ 735/690 spread — worth 2.1× its cost               → "Sell half"
+        //   SMH 560 put        — worth 2.4× its cost               → "Sell 30%"
+        //   QQQ 730/700 spread — paying, 9 days left               → "Roll it out a month"
+        //   QQQ 690 put        — near worthless, 8 days left       → "Let it expire"
+        //   QQQ 640 put, SMH 530 put (above), VIX 20/30 call spread → "Hold"
+        // Together they are up a little over 2.5% of the account, so the account-level
+        // exit fires too.
+        { id: "ex-h1", kind: "put-spread", symbol: "SMH", optionType: "put", side: "long", qty: 4, strike: 650, expiration: isoDay(18), entryPerShare: 26.40, mark: 79.20, delta: -0.97, gamma: 0.001, vega: 0.08, theta: -0.03, iv: 0.37, breakeven: 623.60, underlyingPrice: 573.00, underlyingChange: 12.39, underlyingClose: 560.61, underlyingLive: 573.00, dayValueChange: -4807.3, bbSigma: 2.6, openedAt: isoDay(-40) },
+        { id: "ex-h2", kind: "put-spread", symbol: "SMH", optionType: "put", side: "short", qty: 4, strike: 590, expiration: isoDay(18), entryPerShare: 12.40, mark: 26.40, delta: -0.62, gamma: 0.008, vega: 0.46, theta: 0.42, iv: 0.35, breakeven: 577.60, underlyingPrice: 573.00, underlyingChange: 12.39, underlyingClose: 560.61, underlyingLive: 573.00, dayValueChange: 3072.7, bbSigma: 0.6, chanceOfProfitShort: 0.36, openedAt: isoDay(-40) },
+        { id: "ex-h3", kind: "put-spread", symbol: "QQQ", optionType: "put", side: "long", qty: 2, strike: 735, expiration: isoDay(30), entryPerShare: 17.90, mark: 24.30, delta: -0.62, gamma: 0.009, vega: 0.78, theta: -0.21, iv: 0.19, breakeven: 717.10, underlyingPrice: 721.45, underlyingChange: 4.10, underlyingClose: 717.35, underlyingLive: 721.45, dayValueChange: -508.4, bbSigma: 0.9, openedAt: isoDay(-20) },
+        { id: "ex-h4", kind: "put-spread", symbol: "QQQ", optionType: "put", side: "short", qty: 2, strike: 690, expiration: isoDay(30), entryPerShare: 8.50, mark: 4.70, delta: -0.19, gamma: 0.006, vega: 0.61, theta: 0.17, iv: 0.22, breakeven: 681.50, underlyingPrice: 721.45, underlyingChange: 4.10, underlyingClose: 717.35, underlyingLive: 721.45, dayValueChange: 155.8, bbSigma: -1.6, chanceOfProfitShort: 0.82, openedAt: isoDay(-20) },
+        { id: "ex-h5", kind: "leap-put-hedge", symbol: "SMH", optionType: "put", side: "long", qty: 1, strike: 560, expiration: isoDay(35), entryPerShare: 9.40, mark: 23.00, delta: -0.40, gamma: 0.006, vega: 0.69, theta: -0.33, iv: 0.36, breakeven: 550.60, underlyingPrice: 573.00, underlyingChange: 12.39, underlyingClose: 560.61, underlyingLive: 573.00, dayValueChange: -495.6, bbSigma: -0.4, openedAt: isoDay(-55) },
+        { id: "ex-h6", kind: "put-spread", symbol: "QQQ", optionType: "put", side: "long", qty: 1, strike: 730, expiration: isoDay(9), entryPerShare: 13.10, mark: 12.60, delta: -0.72, gamma: 0.015, vega: 0.38, theta: -0.36, iv: 0.18, breakeven: 716.90, underlyingPrice: 721.45, underlyingChange: 4.10, underlyingClose: 717.35, underlyingLive: 721.45, dayValueChange: -295.2, bbSigma: 0.6, openedAt: isoDay(-36) },
+        { id: "ex-h7", kind: "put-spread", symbol: "QQQ", optionType: "put", side: "short", qty: 1, strike: 700, expiration: isoDay(9), entryPerShare: 5.10, mark: 1.10, delta: -0.12, gamma: 0.008, vega: 0.21, theta: 0.19, iv: 0.21, breakeven: 694.90, underlyingPrice: 721.45, underlyingChange: 4.10, underlyingClose: 717.35, underlyingLive: 721.45, dayValueChange: 49.2, bbSigma: -1.1, chanceOfProfitShort: 0.89, openedAt: isoDay(-36) },
+        { id: "ex-h8", kind: "leap-put-hedge", symbol: "QQQ", optionType: "put", side: "long", qty: 1, strike: 690, expiration: isoDay(8), entryPerShare: 5.20, mark: 0.35, delta: -0.04, gamma: 0.003, vega: 0.09, theta: -0.08, iv: 0.23, breakeven: 684.80, underlyingPrice: 721.45, underlyingChange: 4.10, underlyingClose: 717.35, underlyingLive: 721.45, dayValueChange: -16.4, bbSigma: -1.6, openedAt: isoDay(-37) },
+        { id: "ex-h9", kind: "leap-put-hedge", symbol: "QQQ", optionType: "put", side: "long", qty: 1, strike: 640, expiration: isoDay(75), entryPerShare: 7.80, mark: 6.10, delta: -0.10, gamma: 0.002, vega: 0.74, theta: -0.06, iv: 0.24, breakeven: 632.20, underlyingPrice: 721.45, underlyingChange: 4.10, underlyingClose: 717.35, underlyingLive: 721.45, dayValueChange: -41.0, bbSigma: -4.2, openedAt: isoDay(-15) },
+        { id: "ex-h10", kind: "call-spread", symbol: "VIX", optionType: "call", side: "long", qty: 3, strike: 20, expiration: isoDay(24), entryPerShare: 1.85, mark: 1.25, delta: 0.24, gamma: 0.04, vega: 0.02, theta: -0.05, iv: 1.05, breakeven: 21.85, underlyingPrice: 14.81, underlyingChange: -0.32, underlyingClose: 15.13, underlyingLive: 14.81, dayValueChange: -23.0, bbSigma: 1.8, openedAt: isoDay(-10) },
+        { id: "ex-h11", kind: "call-spread", symbol: "VIX", optionType: "call", side: "short", qty: 3, strike: 30, expiration: isoDay(24), entryPerShare: 0.65, mark: 0.55, delta: 0.09, gamma: 0.02, vega: 0.01, theta: 0.03, iv: 1.32, breakeven: 30.65, underlyingPrice: 14.81, underlyingChange: -0.32, underlyingClose: 15.13, underlyingLive: 14.81, dayValueChange: 8.6, bbSigma: 4.1, chanceOfProfitShort: 0.93, openedAt: isoDay(-10) },
       ],
       valueHistory: [
         { label: "Jul", value: 150000 },
@@ -239,6 +262,8 @@ export const exampleLeapFile: ClosedLeapFile = {
     { id: "ex-l1", symbol: "NVDA", name: "NVIDIA", optionType: "call", strike: 145, expiration: isoDay(-66), openedAt: isoDay(-215), closedAt: isoDay(-90), contracts: 1, entryPerShare: 59.75, costBasis: 5975, proceeds: 7449, realizedPnl: 1474, outcome: "closed_profit", daysHeld: 125, returnPct: 0.247, annualized: 0.72 },
     { id: "ex-l2", symbol: "GOOGL", name: "Alphabet", optionType: "call", strike: 230, expiration: isoDay(146), openedAt: isoDay(-179), closedAt: isoDay(-110), contracts: 1, entryPerShare: 86.58, costBasis: 8658, proceeds: 16957, realizedPnl: 8299, outcome: "closed_profit", daysHeld: 69, returnPct: 0.959, annualized: 5.07 },
     { id: "ex-l3", symbol: "AAPL", name: "Apple", optionType: "call", strike: 200, expiration: isoDay(118), openedAt: isoDay(-170), closedAt: isoDay(-78), contracts: 1, entryPerShare: 76.39, costBasis: 7639, proceeds: 12552, realizedPnl: 4913, outcome: "closed_profit", daysHeld: 92, returnPct: 0.643, annualized: 2.55 },
+    // An index put that ran out worthless: the Hedge Desk counts it as a hedge that cost its premium.
+    { id: "ex-l4", symbol: "QQQ", name: "Invesco QQQ Trust", optionType: "put", strike: 660, expiration: isoDay(-30), openedAt: isoDay(-118), closedAt: isoDay(-30), contracts: 1, entryPerShare: 6.4, costBasis: 640, proceeds: 0, realizedPnl: -640, outcome: "expired", daysHeld: 88, returnPct: -1, annualized: -1 },
   ],
 };
 
@@ -258,6 +283,8 @@ export const exampleSpreadFile: ClosedSpreadFile = {
     { id: "ex-s1", symbol: "GOOGL", name: "Alphabet", optionType: "put", shortStrike: 310, longStrike: 290, width: 20, expiration: isoDay(-14), openedAt: isoDay(-52), closedAt: isoDay(-14), contracts: 1, isCredit: true, netCreditPerShare: 5.6, netOpen: 560, netClose: 0, realizedPnl: 560, maxRisk: 1440, outcome: "closed_profit", daysHeld: 38, returnOnRisk: 0.389, annualized: 3.74 },
     { id: "ex-s2", symbol: "NVDA", name: "NVIDIA", optionType: "call", shortStrike: 225, longStrike: 235, width: 10, expiration: isoDay(-58), openedAt: isoDay(-90), closedAt: isoDay(-65), contracts: 2, isCredit: true, netCreditPerShare: 2.8, netOpen: 560, netClose: 200, realizedPnl: 360, maxRisk: 1440, outcome: "closed_profit", daysHeld: 25, returnOnRisk: 0.25, annualized: 3.65 },
     { id: "ex-s3", symbol: "AAPL", name: "Apple", optionType: "put", shortStrike: 290, longStrike: 270, width: 20, expiration: isoDay(-21), openedAt: isoDay(-48), closedAt: isoDay(-21), contracts: 1, isCredit: true, netCreditPerShare: 5.6, netOpen: 560, netClose: 0, realizedPnl: 560, maxRisk: 1440, outcome: "closed_profit", daysHeld: 27, returnOnRisk: 0.389, annualized: 5.26 },
+    // A bought (debit) put spread on QQQ, cashed in at a gain: a closed hedge, and half its profit goes back into the Hedge Desk's budget.
+    { id: "ex-s4", symbol: "QQQ", name: "Invesco QQQ Trust", optionType: "put", shortStrike: 690, longStrike: 725, width: 35, expiration: isoDay(-5), openedAt: isoDay(-47), closedAt: isoDay(-12), contracts: 2, isCredit: false, netCreditPerShare: -7.4, netOpen: -1480, netClose: -3580, realizedPnl: 2100, maxRisk: 1480, outcome: "closed_profit", daysHeld: 35, returnOnRisk: 1.419, annualized: 14.8 },
   ],
 };
 
@@ -302,6 +329,8 @@ export const exampleSectors: SectorsFile = {
     NVDA: sectorEntry("Technology", "Semiconductors"),
     PLTR: sectorEntry("Technology", "Software - Infrastructure"),
     SMH: sectorEntry("ETF / Index Fund", null, "ETF"),
+    QQQ: sectorEntry("ETF / Index Fund", null, "ETF"),
+    VIX: sectorEntry("ETF / Index Fund", null, "INDEX"),
     SOFI: sectorEntry("Financial Services", "Credit Services"),
     TSM: sectorEntry("Technology", "Semiconductors"),
   },

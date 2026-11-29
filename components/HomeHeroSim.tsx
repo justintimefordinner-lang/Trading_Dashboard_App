@@ -7,7 +7,7 @@
 // same scope as the options-page Simulate, since only options carry a close/live
 // reference. The projected total keeps the real value struck through, shows the estimate
 // and the Δ. During regular hours (nothing to project) the toggle is disabled.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Card, Delta } from "@/components/ui";
 import { Amt } from "@/components/privacy";
 import { InteractiveSparkline } from "@/components/InteractiveSparkline";
@@ -24,7 +24,10 @@ export function HomeHeroSim({
   valueHistory,
   trailingDelta,
   trendPct,
+  beside,
 }: {
+  /** Shown to the right of the value (the "Protected" figure). */
+  beside?: ReactNode;
   totalValue: number;
   options: OptionPosition[];
   valueHistory: ValuePoint[];
@@ -59,8 +62,11 @@ export function HomeHeroSim({
           <div className="text-xs text-muted">Total value</div>
           <SimulateControls on={on} onToggle={() => setSim((v) => !v)} disabled={!canSim} />
         </div>
-        <div className="tabular mt-1.5 text-3xl font-bold">
-          {scrubPoint ? <Amt>{fmtMoney(scrubPoint.value)}</Amt> : <SimValue oldV={totalValue} newV={on ? simTotal : totalValue} />}
+        <div className="mt-1.5 flex items-end justify-between gap-3">
+          <div className="tabular text-3xl font-bold">
+            {scrubPoint ? <Amt>{fmtMoney(scrubPoint.value)}</Amt> : <SimValue oldV={totalValue} newV={on ? simTotal : totalValue} />}
+          </div>
+          {beside}
         </div>
         <div className="mt-1 text-sm">
           {scrubPoint ? (
