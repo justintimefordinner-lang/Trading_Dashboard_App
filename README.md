@@ -25,8 +25,8 @@ built-in demo dataset, so you can explore the whole UI immediately.
   its strikes and skip line in dollars (priced from the QQQ and SMH put chains when the bridge
   writes `data/hedge-desk.json`, or from Sensa Market once connected); the cash-in ladder over the index puts, put spreads and VIX
   call spreads already owned; real exposure (shares, LEAPS and sold puts as stock) against its
-  ceiling; and the playbook's routine, which runs by itself about twenty minutes after each
-  weekday's close and writes the daily log (a timer in the dashboard process, started from
+  ceiling; and the playbook's routine, which runs by itself three times each weekday (before the
+  open, at midday and about twenty minutes after the close) and writes the daily log (a timer in the dashboard process, started from
   `instrumentation.ts`). Read-only: it places and gates nothing.
   It is laid out in tabs (brief and dial, positions and account, open hedges, market data, daily
   log, rules). Simulate previews the budget, the plan and the ceiling on any of the four settings.

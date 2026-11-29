@@ -25,7 +25,7 @@ import { sensaAuthStatus } from "@/lib/sensa-auth";
 import { MANUAL_VX_DAYS } from "@/lib/hedge-settings";
 import { readHedgeLog, recordHedgeLog } from "@/lib/hedge-log";
 import { hedgeLogLine, hedgeNeeds, hedgeReading } from "@/lib/hedge-reading";
-import { hedgeDailyStatus } from "@/lib/hedge-daily";
+import { HEDGE_RUNS, hedgeDailyStatus } from "@/lib/hedge-daily";
 import { exampleHedgeLog } from "@/lib/example-hedge";
 import { hedgeBrief, type BriefVerb } from "@/lib/hedge-brief";
 import { fmtMoney } from "@/lib/calc";
@@ -66,6 +66,9 @@ function stamp(iso: string): string {
   if (!Number.isFinite(d.getTime())) return iso;
   return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
 }
+
+// "before the open (8:55 am New York time), midday (12:00 pm Mountain time), after the close (4:20 pm New York time)"
+const RUN_TIMES = HEDGE_RUNS.map((r) => `${r.label} (${r.clock})`).join(", ");
 
 const BRIEF_TONE: Record<BriefVerb, string> = {
   SELL: "text-emerald-300",
@@ -790,10 +793,10 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
           <div className="mb-2 flex items-start justify-between gap-3">
             <p className="text-[11px] leading-relaxed text-muted">
               {example
-                ? "On a real account this runs by itself after each weekday's close."
+                ? `On a real account this runs by itself three times each weekday: ${RUN_TIMES}.`
                 : daily?.autoAt
-                  ? `Last ran by itself ${stamp(daily.autoAt)}. Refreshed just now, when this page opened.`
-                  : "Runs by itself after each weekday's close. It has not run yet on this install; this is the reading from just now."}
+                  ? `Last ran by itself ${stamp(daily.autoAt)}${daily.autoRun ? ` (the ${daily.autoRun} run)` : ""}. Refreshed just now, when this page opened.`
+                  : `Runs by itself three times each weekday: ${RUN_TIMES}. It has not run yet on this install; this is the reading from just now.`}
             </p>
             {!example && <RunRoutineNow />}
           </div>
@@ -818,8 +821,8 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
           )}
           <HedgeChecklist steps={routine} ready={live != null} />
           <p className="mt-3 text-[11px] leading-relaxed text-muted">
-            The playbook runs this after Friday&apos;s close, with an extra look any day VIX or VXN jumps more than 15%. Here it runs about twenty minutes after every
-            weekday&apos;s close (4:20 pm New York time) for each account, and again whenever this page is opened. It works the numbers, runs the ladder, prices the hedge
+            The playbook runs this after Friday&apos;s close, with an extra look any day VIX or VXN jumps more than 15%. Here it runs three times every
+            weekday for each account ({RUN_TIMES}), and again whenever this page is opened. It works the numbers, runs the ladder, prices the hedge
             and writes the log line. It never places an order: buying, selling and cutting exposure stay with you.
           </p>
         </Card>
@@ -971,7 +974,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
             <SectionTitle>Daily log</SectionTitle>
             {log.length === 0 ? (
               <Card className="px-4 py-4 text-[12px] leading-relaxed text-muted">
-                {example ? "The log is kept on a real account." : "No lines yet. One is written after each weekday's close, and whenever the Hedge Desk is opened with a live reading."}
+                {example ? "The log is kept on a real account." : "No lines yet. One is written by each weekday's scheduled runs, and whenever the Hedge Desk is opened with a live reading."}
               </Card>
             ) : (
               <Card className="divide-y divide-border">
@@ -1003,7 +1006,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               </Card>
             )}
             <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
-              The numbers on each line are written for you: by the daily run about twenty minutes after each weekday&apos;s close, and again every time this page is opened, so what stays is the last look of the day. The note is yours, for what was bought and sold. The Combined View&apos;s line is written only when that view is opened.
+              The numbers on each line are written for you: by the three scheduled runs each weekday, and again every time this page is opened, so what stays is the last look of the day. The note is yours, for what was bought and sold. The Combined View&apos;s line is written only when that view is opened.
             </p>
           </>
         )}

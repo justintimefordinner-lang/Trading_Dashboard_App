@@ -10,7 +10,7 @@ export async function POST() {
   const blocked = demoBlocked();
   if (blocked) return blocked;
   try {
-    const status = await runHedgeDaily(false);
+    const status = await runHedgeDaily();
     if (status.error) return Response.json({ ok: false, error: status.error }, { status: 503 });
     return Response.json({ ok: true, ranAt: status.ranAt });
   } catch {
