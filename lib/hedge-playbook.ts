@@ -139,7 +139,10 @@ export function readDial(i: DialInputs): Dial {
   const ranks: number[] = [];
   for (const s of signals) if (s.setting) ranks.push(RANK[s.setting]);
   ranks.sort((a, b) => b - a);
-  const setting = ranks.length === 0 ? null : SETTINGS[ranks.length === 1 ? ranks[0] : ranks[1]];
+  const voted = ranks.length === 0 ? null : SETTINGS[ranks.length === 1 ? ranks[0] : ranks[1]];
+  // Crisis is "VXN over 35 plus one more signal": without VXN there, the dial stops at Stressed.
+  const vxnSays = signals[0].setting;
+  const setting: HedgeSetting | null = voted === "crisis" && vxnSays != null && vxnSays !== "crisis" ? "stressed" : voted;
   const agree = setting ? ranks.filter((r) => r >= RANK[setting]).length : 0;
   const gap = i.vxn != null && i.vix != null ? i.vxn - i.vix : null;
   return { setting, signals, read: ranks.length, agree, gap, techOnly: gap != null && gap > 8, curveSource };
