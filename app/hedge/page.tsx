@@ -331,6 +331,7 @@ export default async function HedgePage() {
                     </>
                   }
                 />
+                {budget.bonus > 0 && <Row k="Half of this quarter's hedge profit, back in" v={<span className="text-emerald-300">+{usd(budget.bonus)}</span>} />}
                 <Row k="Spent on hedges this quarter" v={usd(budget.spentQuarter)} />
                 <Row
                   k="Room left this quarter"
@@ -358,7 +359,7 @@ export default async function HedgePage() {
               {spend.realizedYear !== 0 && (
                 <p className="mt-2 text-[11px] leading-relaxed text-muted">
                   Hedges closed this year: <span className={spend.realizedYear > 0 ? "text-emerald-300" : "text-rose-300"}>{signed(spend.realizedYear)}</span>.
-                  {spend.realizedYear > 0 ? ` Half of every win, ${usd(spend.realizedYear / 2)} here, funds the next round; the rest stays in cash.` : ""}
+                  {spend.realizedYear > 0 ? " Half of every win funds the next round in the quarter it is cashed in; the other half stays in cash." : ""}
                 </p>
               )}
               {spend.undated > 0 && (
@@ -472,7 +473,7 @@ export default async function HedgePage() {
             )}
           </dl>
           <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
-            The sold puts act like {usd(exposure.soldPuts)} of stock. At one QQQ put spread per $45,000, that calls for about {exposure.spreadsNeeded} put spread{exposure.spreadsNeeded === 1 ? "" : "s"}; {exposure.spreadsHeld} {exposure.spreadsHeld === 1 ? "is" : "are"} on.
+            The sold puts act like {usd(exposure.soldPuts)} of stock. At one QQQ put spread for every full $45,000, that calls for {exposure.spreadsNeeded} QQQ put spread{exposure.spreadsNeeded === 1 ? "" : "s"}; {exposure.spreadsHeld} {exposure.spreadsHeld === 1 ? "is" : "are"} on{exposure.spreadsOther > 0 ? `, plus ${exposure.spreadsOther} on other funds` : ""}.
           </p>
           <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
             A sold put counts at its delta (30% of the stock when the data has none) and a LEAPS call at its delta (75% without one). The hedges themselves are not netted off, and crypto is left out.

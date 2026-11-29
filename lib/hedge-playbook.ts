@@ -271,13 +271,12 @@ function pairLegs(legs: OptionPosition[]): { pairs: LegPair[]; loose: OptionPosi
 function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: number | null, today: Date): HedgeLot["action"] {
   const multiple = cost > 0 ? value / cost : null;
   const vix40 = vix != null && vix >= 40;
-  const spot = raw.sym === "VIX" ? vix : (raw.long.underlyingPrice ?? raw.short?.underlyingPrice ?? null);
-  // "Paying" means in the money; without the underlying's price, worth more than it cost.
-  const paying = spot != null ? (raw.long.optionType === "put" ? spot < raw.long.strike : spot > raw.long.strike) : value >= cost;
+  // "Paying" means worth at least what it cost, the same test the backtest uses.
+  const paying = cost > 0 && value >= cost;
   const nearExpiry = (): HedgeLot["action"] =>
     paying
       ? { tone: "roll", text: "Roll it out a month", why: `It is paying with ${dayWord(dte)} left: move to a similar one further out.` }
-      : { tone: "expire", text: "Let it expire", why: `${dayWord(dte)} left and out of the money: nothing to roll.` };
+      : { tone: "expire", text: "Let it expire", why: `${dayWord(dte)} left and worth less than it cost: nothing to roll.` };
 
   if (raw.type === "put-spread") {
     const width = raw.short ? Math.abs(raw.long.strike - raw.short.strike) * 100 * raw.qty : 0;
@@ -288,6 +287,13 @@ function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: numb
     return { tone: "hold", text: "Hold", why: "Sell half at 2× cost; sell all at 80% of its width or VIX 40." };
   }
   if (raw.type === "put") {
+    // A floor put (bought 1–2 weeks out, in Crisis) is not a far put: it has no ladder
+    // and is never rolled. The tenor at purchase tells the two apart.
+    const opened = (raw.long.openedAt ?? "").slice(0, 10);
+    const tenor = opened ? daysTo(raw.long.expiration, new Date(`${opened}T00:00:00Z`)) : null;
+    if (tenor != null && tenor <= 21) {
+      return { tone: "hold", text: "Hold to expiry", why: "A 1–2 week floor put. It covers the days the other hedges are being sold and is left to run out." };
+    }
     if (vix40) return { tone: "sell", text: "The last 40% can go", why: "VIX has reached 40, so the emergency clip is free to sell. From here the exact exit is a judgment call." };
     if (multiple != null && multiple >= 4) return { tone: "sell", text: "Sell down to the last 40%", why: `It is worth ${fmtX(multiple)} what it cost: 30% goes at 2× and another 30% at 4×. The last 40% waits for VIX 40.` };
     if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell 30%", why: `It is worth ${fmtX(multiple)} what it cost. Another 30% goes at 4×; the last 40% waits for VIX 40.` };
@@ -387,6 +393,7 @@ export interface HedgeSpend {
   quarter: number; // premium paid for hedges opened this calendar quarter
   year: number; // …this calendar year
   realizedYear: number; // profit or loss on hedges closed this year
+  realizedQuarter: number; // …and on those closed this quarter
   undated: number; // open hedges with no open date (counted in the year, not the quarter)
 }
 
@@ -397,7 +404,12 @@ export function hedgeSpend(lots: HedgeLot[], closedLongs: ClosedLeap[], closedSp
   const yearStart = `${y}-01-01`;
   const qMonth = Math.floor(today.getUTCMonth() / 3) * 3 + 1;
   const quarterStart = `${y}-${String(qMonth).padStart(2, "0")}-01`;
-  const out: HedgeSpend = { quarter: 0, year: 0, realizedYear: 0, undated: 0 };
+  const out: HedgeSpend = { quarter: 0, year: 0, realizedYear: 0, realizedQuarter: 0, undated: 0 };
+  const realized = (closedAt: string | null | undefined, pnl: number) => {
+    const d = (closedAt ?? "").slice(0, 10);
+    if (d >= yearStart) out.realizedYear += pnl;
+    if (d >= quarterStart) out.realizedQuarter += pnl;
+  };
   const add = (openedAt: string | null | undefined, cost: number, open: boolean) => {
     const d = (openedAt ?? "").slice(0, 10);
     if (!d) {
@@ -416,12 +428,12 @@ export function hedgeSpend(lots: HedgeLot[], closedLongs: ClosedLeap[], closedSp
   for (const c of closedLongs) {
     if (!isHedge(c.symbol, c.optionType)) continue;
     add(c.openedAt, c.costBasis, false);
-    if ((c.closedAt ?? "").slice(0, 10) >= yearStart) out.realizedYear += c.realizedPnl;
+    realized(c.closedAt, c.realizedPnl);
   }
   for (const c of closedSpreads) {
     if (c.isCredit || !isHedge(c.symbol, c.optionType)) continue;
     add(c.openedAt, Math.abs(c.netOpen), false);
-    if ((c.closedAt ?? "").slice(0, 10) >= yearStart) out.realizedYear += c.realizedPnl;
+    realized(c.closedAt, c.realizedPnl);
   }
   return out;
 }
@@ -430,6 +442,7 @@ export interface HedgeBudget {
   quarterLo: number;
   quarterHi: number;
   catchUp: boolean;
+  bonus: number; // half of the profit on hedges cashed in this quarter, back into the budget
   spentQuarter: number;
   spentYear: number;
   yearlyCap: number;
@@ -455,7 +468,10 @@ export function hedgeBudget(setting: HedgeSetting, totalValue: number, lots: Hed
   const yearRoom = Math.max(0, yearlyCap - spend.year);
   const bookCap = BOOK_CAP * total;
   const bookRoom = Math.max(0, bookCap - bookCost);
-  const quarterRoom = Math.max(0, quarterHi - spend.quarter);
+  // Half of every win funds the next round; the other half stays in cash. The
+  // yearly cap and the limit on the book still bound what the bonus can buy.
+  const bonus = Math.max(0, spend.realizedQuarter) / 2;
+  const quarterRoom = Math.max(0, quarterHi + bonus - spend.quarter);
   const room = Math.min(quarterRoom, yearRoom, bookRoom);
   let limitedBy: string | null = null;
   if (room < quarterRoom - 0.5) limitedBy = yearRoom <= bookRoom ? "the yearly cap" : "the 3% limit on the hedge book";
@@ -465,6 +481,7 @@ export function hedgeBudget(setting: HedgeSetting, totalValue: number, lots: Hed
     quarterLo,
     quarterHi,
     catchUp,
+    bonus,
     spentQuarter: spend.quarter,
     spentYear: spend.year,
     yearlyCap,
@@ -502,8 +519,9 @@ export interface Exposure {
   ceiling: number | null;
   over: number; // $ above the ceiling, 0 when under
   leveraged: { sym: string; x: number }[];
-  spreadsNeeded: number; // put spreads the sold puts call for
-  spreadsHeld: number; // put-spread contracts in the book
+  spreadsNeeded: number; // QQQ put spreads the sold puts call for: one per full $45,000
+  spreadsHeld: number; // QQQ put-spread contracts in the book
+  spreadsOther: number; // put-spread contracts on the other funds (SMH…)
 }
 
 const usableDelta = (d: number | null | undefined, fallback: number) => (d != null && Number.isFinite(d) && Math.abs(d) > 0.005 ? Math.min(1, Math.abs(d)) : fallback);
@@ -540,8 +558,9 @@ export function realExposure(data: AccountData, ceiling: number | null, lots: He
     ceiling,
     over,
     leveraged,
-    spreadsNeeded: Math.round(soldPuts / PUT_SPREAD_PER),
-    spreadsHeld: lots.filter((l) => l.type === "put-spread").reduce((s, l) => s + l.qty, 0),
+    spreadsNeeded: Math.floor(soldPuts / PUT_SPREAD_PER),
+    spreadsHeld: lots.filter((l) => l.type === "put-spread" && (l.sym === "QQQ" || l.sym === "QQQM")).reduce((s, l) => s + l.qty, 0),
+    spreadsOther: lots.filter((l) => l.type === "put-spread" && l.sym !== "QQQ" && l.sym !== "QQQM").reduce((s, l) => s + l.qty, 0),
   };
 }
 
