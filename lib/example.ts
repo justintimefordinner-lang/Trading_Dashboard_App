@@ -186,14 +186,17 @@ export const exampleSnapshot: Snapshot = {
       ],
     },
     [IRA]: {
+      // A cash account: the cash line has to cover the $41,000 its one put secures,
+      // or the reserve math reads a Roth IRA as borrowing. Free cash is the $10,000
+      // left over, about 10% of the account.
       summary: {
-        totalValue: 65691,
+        totalValue: 100191,
         equityValue: 50177,
         optionsValue: -986,
         cryptoValue: 0,
-        cash: 16500,
-        buyingPower: 16500,
-        optionsBuyingPower: 16500,
+        cash: 51000,
+        buyingPower: 10000,
+        optionsBuyingPower: 10000,
       },
       equities: [
         { symbol: "GOOGL", name: "Alphabet", qty: 100, avgCost: 261, price: 349.54, dayChange: 2.21, bbSigma: 0.4, priceHistory: [332.60, 338.50, 349.39, 344.98, 342.87, 347.33, 349.54], gamma: { flip: 350, callWall: 370, putWall: 330, net: "pos" }, coveredCalls: [ { targetDte: 21, dte: 21, strike: 370, delta: 0.28, mark: 6.18, premPct: 1.77, annPct: 31, oi: 12800, bbSigma: 1.5 } ] },

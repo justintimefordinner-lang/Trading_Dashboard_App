@@ -289,12 +289,27 @@ export function spreadCashRequirement(options: OptionPosition[]): number {
  * money-market / sweep balances (SWGXX etc.), which report as equity positions
  * but are really cash.
  *
- * The deployment-derived remainder is floored at 0 BEFORE the sweep balance is
- * added, so a margin account whose CSP notional exceeds its settled cash still
- * shows its sweep cash as free — instead of a single `cash − collateral` clamp
- * swallowing the sweep balance to $0.
+ * Never below zero: an account whose commitments run past its cash has no free
+ * cash. How far past is `netCashValue`, which the reserve math needs.
  */
 export function freeCashValue(
+  summary: PortfolioSummary,
+  equities: Equity[],
+  options: OptionPosition[],
+): number {
+  return Math.max(0, netCashValue(summary, equities, options));
+}
+
+/**
+ * Cash after commitments, SIGNED. Above zero it is the free cash. Below zero the
+ * account is on margin: shares, collateral and spread requirements add up to more
+ * than the account holds, and the shortfall is what was borrowed to carry them.
+ *
+ * The liquidity-only reserve must see that shortfall. Flooring it at zero made an
+ * account deployed at 150% read as deployed at 100%, so "raise to the cash floor"
+ * asked for the floor alone and left out the 50% already borrowed.
+ */
+export function netCashValue(
   summary: PortfolioSummary,
   equities: Equity[],
   options: OptionPosition[],
@@ -314,7 +329,7 @@ export function freeCashValue(
   // Collateral the way the broker holds it: full strike for cash-secured puts,
   // full width for credit spreads, nothing for debit spreads.
   const committed = cspCollateralTotal(options) + spreadCashRequirement(options);
-  return Math.max(0, cash + moneyMarket - committed);
+  return cash + moneyMarket - committed;
 }
 
 /**

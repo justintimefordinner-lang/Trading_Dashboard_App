@@ -29,7 +29,7 @@ import {
   equityPnl,
   equityValue,
   fmtMoney,
-  freeCashValue,
+  netCashValue,
   isCashEquivalent,
   isCashSettledIndex,
   optionMarketValue,
@@ -92,9 +92,12 @@ export default async function HomePage() {
     .filter((e) => isCashEquivalent(e.symbol))
     .reduce((s, e) => s + equityValue(e), 0);
   const stocksValue = Math.max(0, summary.equityValue - moneyMarketValue);
-  // Genuine free cash — one figure shared by the Cash pie slice and the VIX
-  // reserve math (PortfolioFit / AvailableCash) so they can't disagree.
-  const cashValue = freeCashValue(summary, equities, options);
+  // Cash after commitments — one figure shared by the Cash pie slice and the VIX
+  // reserve math (PortfolioFit / AvailableCash) so they can't disagree. Signed:
+  // below zero the account is on margin, which the reserve math has to count. The
+  // pie has no such slice, so it shows the free cash, never below zero.
+  const netCash = netCashValue(summary, equities, options);
+  const cashValue = Math.max(0, netCash);
   const allocation: DonutSlice[] = [
     { label: "Stocks", value: stocksValue, color: "#34d399" },
     { label: "LEAPs", value: leapCallsValue, color: "#a78bfa" },
@@ -233,7 +236,7 @@ export default async function HomePage() {
         </Link>
         <BuyingPowerStat
           optionsBuyingPower={summary.optionsBuyingPower ?? summary.buyingPower}
-          uncommittedCash={cashValue}
+          uncommittedCash={netCash}
           marginUsed={marginUsed}
           totalValue={summary.totalValue}
         />
@@ -309,7 +312,7 @@ export default async function HomePage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-medium">Target: {vix.cashRange} Cash</div>
                   <AvailableCash
-                    uncommitted={cashValue}
+                    uncommitted={netCash}
                     totalValue={summary.totalValue}
                     optionsBuyingPower={summary.optionsBuyingPower ?? 0}
                     targetLow={vix.targetReserveLow}
@@ -324,7 +327,7 @@ export default async function HomePage() {
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-muted">Your portfolio</div>
               <PortfolioFit
                 a={vix}
-                uncommitted={cashValue}
+                uncommitted={netCash}
                 totalValue={summary.totalValue}
                 optionsBuyingPower={summary.optionsBuyingPower ?? 0}
                 bare

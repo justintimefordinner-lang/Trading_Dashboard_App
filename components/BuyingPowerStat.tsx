@@ -7,6 +7,7 @@ import { Stat } from "@/components/ui";
 import { Amt } from "@/components/privacy";
 import { fmtMoney } from "@/lib/calc";
 import { useMarginMode } from "@/components/margin-mode";
+import { fitPct } from "@/lib/fit";
 
 export function BuyingPowerStat({
   optionsBuyingPower,
@@ -15,19 +16,27 @@ export function BuyingPowerStat({
   totalValue,
 }: {
   optionsBuyingPower: number;
-  uncommittedCash: number;
+  uncommittedCash: number; // cash after commitments, signed (calc.netCashValue)
   marginUsed: number;
   totalValue: number;
 }) {
   const { marginAware } = useMarginMode();
   const share = (v: number) => (totalValue > 0 ? `${Math.round((v / totalValue) * 100)}%` : "0%");
 
-  // Liquidity only → genuine free cash (calc.freeCashValue: net of CSP/spread
+  // Liquidity only → cash after commitments (calc.netCashValue: net of CSP/spread
   // collateral, incl. money-market sweep), the same figure as the Cash pie slice.
-  // No buying power, no margin line.
+  // No buying power. Below zero the account is on margin, and the tile says so
+  // rather than reading $0.
   if (!marginAware) {
+    const short = uncommittedCash < 0;
     return (
-      <Stat label="Uncommitted cash" value={<Amt>{fmtMoney(uncommittedCash)}</Amt>} pct={share(uncommittedCash)} />
+      <Stat
+        label="Uncommitted cash"
+        value={<Amt>{short ? `−${fmtMoney(-uncommittedCash)}` : fmtMoney(uncommittedCash)}</Amt>}
+        tone={short ? "neg" : "default"}
+        pct={totalValue > 0 ? fitPct(uncommittedCash / totalValue) : "0%"}
+        sub={short ? "carried on margin" : undefined}
+      />
     );
   }
 
