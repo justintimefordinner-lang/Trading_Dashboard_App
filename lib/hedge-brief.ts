@@ -1,6 +1,6 @@
 // The day's hedge brief: the reading turned into a short order list, in the shape
 // the playbook's author sends each morning. One line for the dial and why, then
-// what to SELL, ROLL, leave to EXPIRE, HOLD and BUY, then exposure and the book.
+// what to SELL, ROLL, LEAVE to run out, HOLD and BUY, then exposure and the book.
 //
 // It is a restatement of the reading (lib/hedge-reading.ts), not a second opinion:
 // every order here is a rung the cash-in ladder already put the hedge on, or a
@@ -8,7 +8,7 @@
 import type { HedgeReading } from "./hedge-reading";
 import { CRASH_FALL, SETTING_LABEL, type HedgeLot, type HedgeSetting } from "./hedge-playbook";
 
-export type BriefVerb = "SELL" | "ROLL" | "EXPIRE" | "HOLD" | "BUY";
+export type BriefVerb = "SELL" | "ROLL" | "LEAVE" | "HOLD" | "BUY";
 export interface BriefOrder {
   verb: BriefVerb;
   text: string; // the rest of the line, after the verb
@@ -69,19 +69,20 @@ function lotOrder(l: HedgeLot): BriefOrder {
     return { verb: "SELL", text: `${count} ${what(l, n ?? l.qty)} at about ${px(each)}, the mark (${times}). ${why}` };
   }
   if (tone === "roll") return { verb: "ROLL", text: `${l.qty} × ${what(l, l.qty)}, worth about ${px(each)} (${times}). ${why}` };
-  if (tone === "expire") return { verb: "EXPIRE", text: `${l.qty} × ${what(l, l.qty)}, worth about ${px(each)} (${times}). ${why}` };
+  // Near worthless and close to expiry: there is nothing worth selling or rolling, so no order at all.
+  if (tone === "expire") return { verb: "LEAVE", text: `${l.qty} × ${what(l, l.qty)} to run out: no order. It is worth about ${px(each)} (${times}). ${why}` };
 
   // Hold: say where the next line is, in dollars.
   let line = why;
   if (text !== "Hold to expiry" && costEach > 0) {
     const marks = [`${px(2 * costEach)} (2× cost)`];
     if (l.type === "put-spread" && l.width != null) marks.push(`${px(0.8 * l.width)} (80% of its width)`);
-    line = `The line is ${marks.join(", or ")}, or VIX at 40.${l.type === "vix-call" || l.type === "vix-call-spread" ? ` ${why}` : ""}`;
+    line = l.type === "vix-call" || l.type === "vix-call-spread" ? `The line is ${marks[0]}. ${why}` : `The line is ${marks.join(", or ")}, or VIX at 40.`;
   }
   return { verb: "HOLD", text: `${l.qty} × ${what(l, l.qty)} at about ${px(each)} (${times}). ${line}` };
 }
 
-const ORDER: BriefVerb[] = ["SELL", "ROLL", "EXPIRE", "HOLD", "BUY"];
+const ORDER: BriefVerb[] = ["SELL", "ROLL", "LEAVE", "HOLD", "BUY"];
 
 export function hedgeBrief(r: HedgeReading, previousSetting: string | null = null): HedgeBrief | null {
   if (!r.live) return null;

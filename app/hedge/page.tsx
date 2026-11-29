@@ -69,7 +69,7 @@ function stamp(iso: string): string {
 const BRIEF_TONE: Record<BriefVerb, string> = {
   SELL: "text-emerald-300",
   ROLL: "text-sky-300",
-  EXPIRE: "text-muted",
+  LEAVE: "text-muted",
   HOLD: "text-muted",
   BUY: "text-amber-300",
 };
