@@ -406,8 +406,10 @@ export interface ClosedHedge {
 }
 
 export interface HedgeSpend {
-  quarter: number; // premium paid for hedges opened this calendar quarter
+  quarter: number; // what hedges opened this calendar quarter have cost: see hedgeSpend
   year: number; // …this calendar year
+  paidYear: number; // premium paid for hedges opened this year, before anything came back
+  backYear: number; // what came back from the closed ones among them
   realizedYear: number; // profit or loss on hedges closed this year
   realizedQuarter: number; // …and on those closed this quarter
   wonQuarter: number; // profit on the winners closed this quarter: half of every win goes back in
@@ -415,12 +417,21 @@ export interface HedgeSpend {
   closed: ClosedHedge[]; // index puts and put spreads opened or closed this year, newest close first
 }
 
-/** What has gone into hedges this quarter and this year: the ones still open plus
- *  the ones the broker history shows closed.
+/** What hedging has cost this quarter and this year, which is what the quarter's
+ *  budget and the 5% yearly cap are measured against.
  *
- *  This is premium paid, whatever came back later. The playbook budgets "about
- *  $5,000 a year" per $100,000, "expects to get $1,500–$2,500 of that back", and
- *  stops buying "when it is spent": the cap is on the spending, not on the net cost.
+ *  The cost is the money that is gone or still at risk, not the premium that passed
+ *  through:
+ *    * a hedge still open counts at the premium paid, since all of it can be lost;
+ *    * closed hedges count at what they lost between them, premium paid less what
+ *      came back, with the winners netted against the losers and never below zero.
+ *  So hedges bought and sold for about what they cost use almost none of the cap,
+ *  and a year of hedges expiring worthless uses all of it.
+ *
+ *  This is the owner's reading (2026-11-29): "we don't want to spend and lose any
+ *  more than 5% yearly". The playbook's own wording budgets premium paid ("about
+ *  $5,000 a year ... expect to get $1,500–$2,500 of that back"), which is stricter:
+ *  it would count a round trip in full.
  *
  *  A closed trade is picked out by what it is (a put or bought put spread on an
  *  index fund, a call on VIX), not by why it was bought. `notHedges` holds the ids
@@ -436,18 +447,24 @@ export function hedgeSpend(
   const yearStart = `${y}-01-01`;
   const qMonth = Math.floor(today.getUTCMonth() / 3) * 3 + 1;
   const quarterStart = `${y}-${String(qMonth).padStart(2, "0")}-01`;
-  const out: HedgeSpend = { quarter: 0, year: 0, realizedYear: 0, realizedQuarter: 0, wonQuarter: 0, undated: 0, closed: [] };
-  const add = (openedAt: string | null | undefined, cost: number, open: boolean) => {
+  const out: HedgeSpend = { quarter: 0, year: 0, paidYear: 0, backYear: 0, realizedYear: 0, realizedQuarter: 0, wonQuarter: 0, undated: 0, closed: [] };
+  // Premium at risk in open hedges, and the closed hedges' net result (losses
+  // positive), each by when the hedge was opened.
+  const atRisk = { year: 0, quarter: 0 };
+  const lost = { year: 0, quarter: 0 };
+  const inYear = (openedAt: string | null | undefined) => {
     const d = (openedAt ?? "").slice(0, 10);
-    if (!d) {
-      if (open) out.undated += 1;
-      out.year += cost;
-      return;
-    }
-    if (d >= yearStart) out.year += cost;
-    if (d >= quarterStart) out.quarter += cost;
+    return !d || d >= yearStart; // no date: counted in the year, not the quarter
   };
-  for (const l of lots) add(l.openedAt, l.cost, true);
+  const inQuarter = (openedAt: string | null | undefined) => (openedAt ?? "").slice(0, 10) >= quarterStart;
+  for (const l of lots) {
+    if (!l.openedAt) out.undated += 1;
+    if (inYear(l.openedAt)) {
+      atRisk.year += l.cost;
+      out.paidYear += l.cost;
+    }
+    if (inQuarter(l.openedAt)) atRisk.quarter += l.cost;
+  }
   const isHedge = (symbol: string, optionType: "call" | "put") => {
     const s = hedgeSym(symbol);
     return s != null && (s === "VIX" ? optionType === "call" : optionType === "put");
@@ -457,7 +474,12 @@ export function hedgeSpend(
     const d = (h.closedAt ?? "").slice(0, 10);
     if (d >= yearStart || (h.openedAt ?? "").slice(0, 10) >= yearStart) out.closed.push({ ...h, counted });
     if (!counted) return;
-    add(h.openedAt, h.paid, false);
+    if (inYear(h.openedAt)) {
+      lost.year -= h.pnl;
+      out.paidYear += h.paid;
+      out.backYear += h.back;
+    }
+    if (inQuarter(h.openedAt)) lost.quarter -= h.pnl;
     if (d >= yearStart) out.realizedYear += h.pnl;
     if (d >= quarterStart) {
       out.realizedQuarter += h.pnl;
@@ -491,6 +513,8 @@ export function hedgeSpend(
       pnl: c.realizedPnl,
     });
   }
+  out.year = atRisk.year + Math.max(0, lost.year);
+  out.quarter = atRisk.quarter + Math.max(0, lost.quarter);
   out.closed.sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""));
   return out;
 }

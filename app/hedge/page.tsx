@@ -119,7 +119,7 @@ const DESK_NUMBERS: [string, string][] = [
   ["Limit prices", "Buy at the mid plus a third of the bid-ask spread. Sell at the mid minus a third. Never chase."],
   ["After a sale", "Half of every profit funds the next round; half stays in cash as protection already collected. It is not spent the same week on more insurance at panic prices. Buy again only on a new low, or when the dial moves back to Calm or Uneasy."],
   ["Stock-equivalents", "A sold put counts as about 30% of the stock (its delta when known). A LEAPS call counts as about 75%. A leveraged fund counts at its leverage."],
-  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge spend: 5% of the account a year in premium paid, a hard stop until January. The playbook expects 1.5–2.5% of the account back from cashing hedges in; that lowers the true cost, not the count against the cap. Premium at risk in the whole hedge book: 3% of the account at any time."],
+  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge cost: 5% of the account a year, a hard stop until January. It is counted as what hedging has cost: premium paid for the hedges still open, plus what the closed ones lost between them. (The playbook words its budget as premium paid; this desk counts the net cost, at the owner's choice.) Premium at risk in the whole hedge book: 3% of the account at any time."],
 ];
 
 const WHEEL_RULES: string[] = [
@@ -461,7 +461,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                   }
                 />
                 {budget.bonus > 0 && <Row k="Half of this quarter's hedge profit, back in" v={<span className="text-emerald-300">+{usd(budget.bonus)}</span>} />}
-                <Row k="Spent on hedges this quarter" v={usd(budget.spentQuarter)} />
+                <Row k="Hedges have cost this quarter" v={usd(budget.spentQuarter)} />
                 <Row
                   k="Room left this quarter"
                   v={<span className={budget.room > 0 ? "text-emerald-300" : "text-amber-300"}>{usd(budget.room)}</span>}
@@ -482,17 +482,18 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               <p className="mt-2 text-[11px] leading-relaxed text-muted">How it is spent: {CLIPS[setting].how}.</p>
 
               <div className="mt-3 space-y-2 border-t border-border pt-3">
-                <Meter label="This year" used={budget.spentYear} cap={budget.yearlyCap} note={`${pct(YEARLY_CAP)} of the account, a hard stop until January`} />
+                <Meter label="Hedging has cost this year" used={budget.spentYear} cap={budget.yearlyCap} note={`${pct(YEARLY_CAP)} of the account, a hard stop until January`} />
                 <Meter label="Premium at risk in the hedge book" used={budget.bookCost} cap={budget.bookCap} note={`${pct(BOOK_CAP)} of the account at any time`} />
               </div>
               {closedCounted.length > 0 && (
                 <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                  The budget and the yearly cap count premium paid, whatever came back later, as the playbook does. That includes {usd(closedCounted.reduce((s, h) => s + h.paid, 0))} paid
-                  for {closedCounted.length} closed index-put trade{closedCounted.length === 1 ? "" : "s"}. If any of those were trades and not hedges, mark them under{" "}
+                  The budget and the yearly cap count what hedging has cost, not the premium that passed through: {usd(spend.paidYear)} went into hedges this year and{" "}
+                  {usd(spend.backYear)} came back from the ones closed. A hedge still open counts at what was paid, since all of it is at risk; the closed ones count at
+                  what they lost between them. The {closedCounted.length} closed trade{closedCounted.length === 1 ? "" : "s"} counted {closedCounted.length === 1 ? "is" : "are"} listed under{" "}
                   <Link href={deskHref("hedges", sim)} scroll={false} className="underline">
                     Open hedges
-                  </Link>{" "}
-                  and they stop counting.
+                  </Link>
+                  .
                 </p>
               )}
               {spend.realizedYear !== 0 && (
@@ -640,13 +641,15 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               <div className="flex items-baseline justify-between gap-3 px-4 py-2.5 text-[11px] text-muted">
                 <span>Counted as hedges</span>
                 <span className="tabular text-right">
-                  {closedCounted.length} of {spend.closed.length} · paid {usd(closedCounted.reduce((s, h) => s + h.paid, 0))} · back {usd(closedCounted.reduce((s, h) => s + h.back, 0))}
+                  {closedCounted.length} of {spend.closed.length} · paid {usd(closedCounted.reduce((s, h) => s + h.paid, 0))} · back {usd(closedCounted.reduce((s, h) => s + h.back, 0))} · net{" "}
+                  {signed(closedCounted.reduce((s, h) => s + h.pnl, 0))}
                 </span>
               </div>
             </Card>
             <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
-              These are picked out by what they are, not by why they were bought: a bearish trade on an index fund looks the same as a hedge. Everything counted here goes
-              against the quarter&apos;s budget and the yearly cap at the premium paid. Mark a trade &quot;Not a hedge&quot; and it stops counting.
+              These are picked out by what they are, not by why they were bought: a bearish trade on an index fund looks the same as a hedge. The ones counted go
+              against the quarter&apos;s budget and the yearly cap at what they lost between them: premium paid less what came back, winners netted against losers. Mark a
+              trade &quot;Not a hedge&quot; and it stops counting either way.
             </p>
           </>
         )}
