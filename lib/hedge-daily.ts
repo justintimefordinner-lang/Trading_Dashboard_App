@@ -19,7 +19,7 @@ import { DEMO_MODE } from "./demo";
 import { readLiveSnapshot } from "./snapshot";
 import { readClosedFor } from "./closed-files";
 import { sensaAccessToken } from "./sensa-auth";
-import { refreshSensaAndWait, sensaDeskStatus } from "./sensa-desk";
+import { refreshSensaAndWait, refreshSensaIfStale, sensaDeskStatus } from "./sensa-desk";
 import { marketDay, readHedgeLog, recordHedgeLog } from "./hedge-log";
 import { hedgeLogLine, hedgeNeeds, hedgeReading } from "./hedge-reading";
 import { hedgeBrief } from "./hedge-brief";
@@ -148,6 +148,9 @@ function clockIn(zone: string, now: Date): { weekend: boolean; mins: number } {
 }
 
 async function tick(): Promise<void> {
+  // Keep Sensa's readings current whether or not a page is open: VXN on the
+  // volatility pages comes from them. It fetches only when its file is stale.
+  refreshSensaIfStale();
   try {
     const now = new Date();
     const day = marketDay(now);

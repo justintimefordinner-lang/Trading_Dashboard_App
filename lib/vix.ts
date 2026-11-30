@@ -29,6 +29,8 @@ export interface VixSnapshot {
   source: string;
   note?: string;
   inputs: VixInputs;
+  /** Readings taken from Sensa Market in place of the bridge's, and when (ISO). */
+  live?: { vix?: string; vxn?: string };
 }
 
 export interface VixAssessment {

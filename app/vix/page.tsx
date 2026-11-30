@@ -63,6 +63,11 @@ export default async function VixPage() {
         />
         <SensaTickerLinks symbol="VIX" pages={["overview", "chart-analysis", "seasonals"]} label="Sensa Market · VIX" className="mt-2" />
 
+        {vix?.live?.vix && (
+          <Card className="mt-4 px-4 py-3 text-[12px] leading-relaxed text-amber-200">
+            {vix.note ?? "The data bridge has stopped updating, so VIX and VXN here are read from Sensa Market. The other gauges are as the bridge last left them."}
+          </Card>
+        )}
         {!vix ? (
           <Card className="mt-4 px-4 py-5 text-center text-sm text-muted">
             No VIX snapshot found. Run the data bridge to refresh the volatility posture.
@@ -148,7 +153,7 @@ function VixBody({
           <div className="mt-4 border-t border-border pt-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs text-muted">VXN · Nasdaq-100 implied vol</div>
+                <div className="text-xs text-muted">VXN · Nasdaq-100 implied vol{vix.live?.vxn ? " · live from Sensa Market" : ""}</div>
                 <div className="tabular mt-0.5 text-2xl font-bold">{vxnA.vxn.toFixed(2)}</div>
               </div>
               <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${vxnTone.chip}`}>{vxnA.regimeLabel}</span>

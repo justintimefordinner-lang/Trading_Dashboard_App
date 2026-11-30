@@ -939,7 +939,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                 />
               </dl>
               <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
-                VIX, VXN and 3-month VIX come from the volatility snapshot the bridge refreshes. Refresh quotes at the top re-reads everything, and with Sensa Market connected it fetches fresh chains first.
+                VIX and 3-month VIX come from the volatility snapshot the bridge refreshes. VXN is read live from Sensa Market when it is connected; without it the bridge carries the last close. Refresh quotes at the top re-reads everything, and with Sensa Market connected it fetches fresh chains first.
               </p>
             </Card>
 
