@@ -311,7 +311,7 @@ export default async function QuantPage({ searchParams }: { searchParams: Promis
           <div className="flex flex-wrap items-center gap-2">
             <Pill className={`shrink-0 whitespace-nowrap ${hedge.pick ? "bg-violet-500/10 text-violet-300 ring-violet-500/20" : "bg-surface-2 text-muted ring-border"}`}>Portfolio hedge</Pill>
             <span className="text-[11px] text-muted">
-              {HEDGE.sym} puts ~{Math.round(HEDGE.otm * 100)}% below spot, {HEDGE.dteLo}–{HEDGE.dteHi} days out, half of committed capital, bought at a portfolio high with the VIX under {HEDGE.vixMax}; sold at {HEDGE.tp}× cost or {HEDGE.closeDte} days before expiry; nothing rebought until the next high.
+              {HEDGE.sym} puts ~{Math.round(HEDGE.otm * 100)}% below spot, {HEDGE.dteLo}–{HEDGE.dteHi} days out, half of committed capital, bought at a portfolio high with the VIX under {HEDGE.vixMax}; sold in three pieces (30% at {HEDGE.t1}× cost, 30% at {HEDGE.t2}×, the rest at {HEDGE.t3}×) or {HEDGE.closeDte} days before expiry; nothing rebought until the next high.
             </span>
           </div>
           <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular sm:grid-cols-4">
@@ -332,7 +332,7 @@ export default async function QuantPage({ searchParams }: { searchParams: Promis
               {hedge.lots.map((l) => (
                 <li key={`${l.strike}-${l.expiration}`}>
                   · {l.qty} × {HEDGE.sym} ${l.strike} put ({l.expiration.slice(5)}, {l.dte}d): {l.ratio.toFixed(2)}× cost
-                  {l.exit === "take profit" ? <span className="text-emerald-300"> — sell, at the {HEDGE.tp}× target</span> : l.exit === "expiry" ? <span className="text-amber-300"> — sell, inside {HEDGE.closeDte} days of expiry</span> : " — hold"}
+                  {l.exit === "take profit" ? <span className="text-emerald-300"> — {l.step}</span> : l.exit === "expiry" ? <span className="text-amber-300"> — sell, inside {HEDGE.closeDte} days of expiry</span> : " — hold"}
                 </li>
               ))}
             </ul>

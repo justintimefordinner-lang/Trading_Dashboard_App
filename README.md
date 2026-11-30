@@ -27,7 +27,9 @@ built-in demo dataset, so you can explore the whole UI immediately.
   call spreads already owned; real exposure (shares, LEAPS and sold puts as stock) against its
   ceiling; and the playbook's routine, which runs by itself three times each weekday (before the
   open, at midday and about twenty minutes after the close) and writes the daily log (a timer in the dashboard process, started from
-  `instrumentation.ts`). Read-only: it places and gates nothing.
+  `instrumentation.ts`). Read-only: it places and gates nothing. An index put bought five months out or more is
+  treated as a long-dated hedge beside the playbook: it is listed with its own exits (30% at 2× its cost, 30% at
+  2.5×, the rest at 3×, or 60 days before expiry) and is left out of the playbook's budget and its 3% limit.
   It is laid out in tabs (brief and dial, positions and account, open hedges, market data, daily
   log, rules). Simulate previews the budget, the plan and the ceiling on any of the four settings.
   An account's high-water mark and the two VIX futures can be set by hand, and a daily log keeps one

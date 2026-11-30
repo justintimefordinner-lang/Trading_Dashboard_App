@@ -77,8 +77,10 @@ export async function hedgeReading(i: HedgeReadingInput) {
   const jumped = desk.volJump != null && desk.volJump >= 15;
   const toSell = lots.filter((l) => l.action.tone === "sell").length;
   const toRoll = lots.filter((l) => l.action.tone === "roll").length;
-  const bookCost = lots.reduce((s, l) => s + l.cost, 0);
-  const bookValue = lots.reduce((s, l) => s + l.value, 0);
+  // The playbook's own book: a long-dated hedge is listed with the rest but is not paid for from this budget.
+  const ownLots = lots.filter((l) => l.layer !== "long");
+  const bookCost = ownLots.reduce((s, l) => s + l.cost, 0);
+  const bookValue = ownLots.reduce((s, l) => s + l.value, 0);
   // Where each hedge on the roll rung goes: the same strikes further out, priced when there is a chain for the fund.
   const rolls: Record<string, RollTarget> = {};
   for (const l of lots) {

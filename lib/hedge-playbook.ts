@@ -214,6 +214,22 @@ export interface HedgeLot {
   spot: number | null; // where the underlying trades (the VIX level is not carried here)
   openedAt: string | null;
   action: { tone: LadderTone; text: string; why: string };
+  layer?: "long"; // a long-dated hedge: listed and counted as cover, but outside the playbook's budget
+}
+
+/** A put bought this many days out or more is a long-dated hedge, not one of the
+ *  playbook's (its far puts are bought two to three months out). It keeps its own
+ *  exits and stays out of the playbook's budget, the way the backtest ran the two
+ *  side by side (run 148). The trader draws the same line (playbook.py). */
+export const LONG_DATED_DAYS = 150;
+/** The long-dated hedge's exits, as multiples of its cost, and its last day (backtest run 160). */
+export const LONG_DATED_EXIT = { first: 2, second: 2.5, last: 3, closeDte: 60 } as const;
+
+/** Days from the purchase to expiry; with no purchase date, the days left. */
+function tenorOf(o: { openedAt?: string | null; expiration: string }, today: Date): number {
+  const opened = (o.openedAt ?? "").slice(0, 10);
+  const from = opened ? new Date(`${opened}T00:00:00Z`) : null;
+  return from && Number.isFinite(from.getTime()) ? daysTo(o.expiration, from) : daysTo(o.expiration, today);
 }
 
 const DAY_MS = 86_400_000;
@@ -291,6 +307,15 @@ function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: numb
     if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost. Sell the rest at 80% of its width or VIX 40.` };
     if (dte <= 10) return nearExpiry();
     return { tone: "hold", text: "Hold", why: "Sell half at 2× cost; sell all at 80% of its width or VIX 40." };
+  }
+  if (raw.type === "put" && tenorOf(raw.long, today) >= LONG_DATED_DAYS) {
+    const x = LONG_DATED_EXIT;
+    const steps = `30% goes at ${x.first}× its cost, 30% at ${x.second}× and the rest at ${x.last}×`;
+    if (dte <= x.closeDte) return { tone: "sell", text: "Close it", why: `${dayWord(dte)} to expiry: a long-dated hedge is closed ${x.closeDte} days out and bought again only at a new account high.` };
+    if (multiple != null && multiple >= x.last) return { tone: "sell", text: "Sell the rest", why: `It is worth ${fmtX(multiple)} what it cost: ${steps}.` };
+    if (multiple != null && multiple >= x.second) return { tone: "sell", text: "Sell down to the last 40%", why: `It is worth ${fmtX(multiple)} what it cost: ${steps}.` };
+    if (multiple != null && multiple >= x.first) return { tone: "sell", text: "Sell 30%", why: `It is worth ${fmtX(multiple)} what it cost: ${steps}.` };
+    return { tone: "hold", text: "Hold", why: `A long-dated hedge (bought five months out or more), outside the playbook's budget: ${steps}, or it is closed ${x.closeDte} days before expiry.` };
   }
   if (raw.type === "put") {
     // A floor put (bought 1–2 weeks out, in Crisis) is not a far put: it has no ladder
@@ -372,6 +397,7 @@ export function hedgeBook(data: AccountData, vix: number | null, today: Date = n
       spot: r.type === "put" || r.type === "put-spread" ? (r.long.underlyingPrice ?? null) : null,
       openedAt: r.long.openedAt ?? (r.short ? (r.short.openedAt ?? null) : null),
       action: ladder(r, cost, value, dte, vix, today),
+      ...(r.type === "put" && tenorOf(r.long, today) >= LONG_DATED_DAYS ? { layer: "long" as const } : {}),
     };
   });
   return lots.sort((a, b) => a.dte - b.dte || a.label.localeCompare(b.label));
@@ -464,6 +490,7 @@ export function hedgeSpend(
   };
   const inQuarter = (openedAt: string | null | undefined) => (openedAt ?? "").slice(0, 10) >= quarterStart;
   for (const l of lots) {
+    if (l.layer === "long") continue; // a long-dated hedge is not paid for from the playbook's budget
     if (!l.openedAt) out.undated += 1;
     if (inYear(l.openedAt)) {
       atRisk.year += l.cost;
@@ -494,6 +521,7 @@ export function hedgeSpend(
   };
   for (const c of closedLongs) {
     if (!isHedge(c.symbol, c.optionType)) continue;
+    if (c.optionType === "put" && tenorOf(c, today) >= LONG_DATED_DAYS) continue; // a long-dated hedge's round trip
     close({
       id: `long-${c.id}`,
       label: `${hedgeSym(c.symbol)} ${c.strike} ${c.optionType}`,
@@ -544,8 +572,9 @@ export interface HedgeBudget {
   clip: number; // one piece of the round
 }
 
-export function hedgeBudget(setting: HedgeSetting, totalValue: number, lots: HedgeLot[], spend: HedgeSpend): HedgeBudget {
+export function hedgeBudget(setting: HedgeSetting, totalValue: number, allLots: HedgeLot[], spend: HedgeSpend): HedgeBudget {
   const total = Math.max(0, totalValue);
+  const lots = allLots.filter((l) => l.layer !== "long"); // the playbook's own book
   const bookCost = lots.reduce((s, l) => s + l.cost, 0);
   const bookValue = lots.reduce((s, l) => s + l.value, 0);
   const catchUp = setting === "stressed" && bookValue < 0.01 * total;
@@ -687,7 +716,8 @@ export function realExposure(data: AccountData, ceiling: number | null, lots: He
 }
 
 /** Account-level reasons to sell, on top of each hedge's own rung. */
-export function bookFlags(lots: HedgeLot[], totalValue: number, high: number): string[] {
+export function bookFlags(allLots: HedgeLot[], totalValue: number, high: number): string[] {
+  const lots = allLots.filter((l) => l.layer !== "long"); // these rules are the playbook's, for its own book
   const flags: string[] = [];
   const gain = lots.reduce((s, l) => s + (l.value - l.cost), 0);
   if (gain <= 0 || totalValue <= 0) return flags;
