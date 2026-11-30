@@ -33,14 +33,22 @@ built-in demo dataset, so you can explore the whole UI immediately.
   An account's high-water mark and the two VIX futures can be set by hand, and a daily log keeps one
   line per day with a note for what was bought and sold
 - **Chart a Ticker** — on-demand 2-year daily chart for any symbol: candles, Bollinger Bands,
-  50/200-day SMA with golden/death cross markers, MACD and RSI panes, plus call/put walls for
-  names you hold. Bars come from Yahoo Finance via the app's own `/api/chart` route. Hold any
+  50/200-day SMA with golden/death cross markers, MACD and RSI panes, plus call/put walls (any
+  ticker with Sensa Market connected; names you hold without it). Bars come from Sensa Market when connected,
+  else Yahoo Finance, via the app's own `/api/chart` route. Hold any
   ticker anywhere in the app for 1.8 seconds to open it there
 - **Sensa Market connection** — optional, in Settings, the same paste flow as the Schwab one: start a
   sign-in, approve it in your browser, paste back the address it lands on. The dashboard then calls
   Sensa Market's MCP server itself (plain HTTPS, no model) about every 15 minutes in market hours for the
   QQQ and SMH put chains and the VIX curve the Hedge Desk prices from. The token is kept beside the Schwab
-  credentials in the bridge state folder, never in `data/`, and is never sent to the browser
+  credentials in the bridge state folder, never in `data/`, and is never sent to the browser. Once connected
+  it also supplies, hourly in market hours and once after each close (`data/sensa-market.json`): dealer gamma
+  (flip, call wall, put wall, max pain) and IV rank for the approved list and everything held, in place of
+  the bridge's own estimates on the Morning Brief, Stocks and charts; each name's options flow and dark-pool
+  totals on the Brief; next earnings dates, folded into `data/earnings.json` for the bridge's earnings gates;
+  SPX dealer positioning, fear and greed and net option premium on the VIX page; live VXN; and chart bars
+  (Yahoo remains the fallback). When the bridge stops writing because the Schwab sign-in lapsed, VIX, VXN,
+  Research prices and the Hedge Desk's chains carry on from Sensa and each page says so
 - **Sensa Market links** — outbound links (new tab, no login, nothing fetched) into
   sensamarket.com: the charted name's overview, chains, Greeks, open interest, flow and CSP
   builder on Chart a Ticker and on each Quant pick; the site's screener, sector heat map,

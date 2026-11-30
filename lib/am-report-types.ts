@@ -1,5 +1,6 @@
 // Shape of data/am_report.json (written by the Python am_report engine). Client-safe
 // — no fs — so both the view and the server loader can import it.
+import type { SensaDarkPool, SensaFlow } from "./sensa-market-file";
 
 /** The "EMA cloud" read: 8 EMA over 21 EMA on the daily and on the weekly bars.
  *  Information, never a gate (as an entry filter it cost the wheel 15 points a year
@@ -83,6 +84,9 @@ export interface AmBoardRow {
   erDays?: number | null;
   erDate?: string | null;
   erSpansPut?: boolean;
+  /** Set when Sensa Market supplied this row's gamma or IV rank, with the
+   *  session's options flow and dark-pool totals (lib/am-report.ts). */
+  sensa?: { gamma: boolean; ivr: boolean; maxPain: number | null; flow?: SensaFlow; darkPool?: SensaDarkPool };
 }
 
 export interface AmRegime {
@@ -118,7 +122,7 @@ export interface AmMover {
 }
 
 export interface AmReport {
-  meta: { asOf: string; source: string; count: number; passed: number; params?: unknown; ladderAsOf?: string; marketOpen?: boolean; earlyClose?: string | null; earningsLoaded?: boolean; ladderIntervalSec?: number; ladderNextAt?: string; ladderCadence?: "fast" | "base"; ladderStress?: { vix: number | null; ivts: number | null; spyMovePct: number | null; stressed: boolean } };
+  meta: { asOf: string; source: string; count: number; passed: number; sensaAsOf?: string; params?: unknown; ladderAsOf?: string; marketOpen?: boolean; earlyClose?: string | null; earningsLoaded?: boolean; ladderIntervalSec?: number; ladderNextAt?: string; ladderCadence?: "fast" | "base"; ladderStress?: { vix: number | null; ivts: number | null; spyMovePct: number | null; stressed: boolean } };
   regime: AmRegime;
   board: AmBoardRow[];
   screened?: AmBoardRow[]; // every scored name, fails and all — the board is the subset that passed

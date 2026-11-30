@@ -1,5 +1,5 @@
 // Signal alerts across the approved list: each name's two-year daily chart
-// (Yahoo, like Chart-a-Ticker), run through lib/chart-signals.ts, saved to
+// (Sensa Market or Yahoo, like Chart-a-Ticker), run through lib/chart-signals.ts, saved to
 // data/alerts.json. A scan walks the list one name at a time with a short pause
 // so Yahoo isn't hammered; it re-runs on its own when the file is over four
 // hours old and someone opens the page, or on demand from the Refresh button.
@@ -11,7 +11,8 @@ import { getApproved } from "./approved";
 import { buildChartData } from "./chart-indicators";
 import { detectSignals, type SignalEvent } from "./chart-signals";
 import { exampleChartData } from "./example";
-import { fetchYahooBars } from "./yahoo-bars";
+import { fetchBars } from "./price-bars";
+import { openSensa } from "./sensa-mcp";
 
 export const ALERTS_PATH = path.join(process.cwd(), "data", "alerts.json");
 export const LOOKBACK_BARS = 20;
@@ -64,9 +65,11 @@ async function scan(): Promise<AlertsFile> {
   const events: SignalEvent[] = [];
   const failed: string[] = [];
   let lastBar = "";
+  // One Sensa connection for the whole scan when it is signed in; Yahoo otherwise.
+  const mcp = await openSensa().catch(() => null);
   for (const sym of symbols) {
     try {
-      const r = await fetchYahooBars(sym);
+      const r = await fetchBars(sym, mcp);
       if ("error" in r) failed.push(sym);
       else {
         const d = buildChartData(sym, r.bars);

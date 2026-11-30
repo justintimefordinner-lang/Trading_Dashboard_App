@@ -48,7 +48,7 @@ export type TickerData = IndicatorSnapshot & { setup: Setup };
 export type ResearchTicker = TickerData | { error: string };
 
 export interface ResearchFile {
-  meta: { asOf: string; count: number; params: Record<string, number> };
+  meta: { asOf: string; count: number; params: Record<string, number>; priceFrom?: "sensa"; priceAsOf?: string };
   tickers: Record<string, ResearchTicker>;
   signals: {
     symbol: string;

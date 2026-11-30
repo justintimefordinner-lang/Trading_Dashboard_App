@@ -17,6 +17,7 @@ import type { DeskChain } from "./hedge-playbook";
 import { getQuantScan } from "./quant";
 import { lastClose } from "./example-market";
 import { EXAMPLE_VX, exampleChains } from "./example-hedge";
+import { marketOpen } from "./market-clock";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 export const HEDGE_DESK_PATH = path.join(DATA_DIR, "hedge-desk.json");
@@ -57,6 +58,8 @@ const EXAMPLE_QQQ = 650.99;
 
 /** A file older than this holds prices from another market; the page drops it. */
 const MAX_AGE_MS = 4 * 86_400_000;
+/** With the market open, a bridge file this far behind Sensa's is no longer being written. */
+const BRIDGE_BEHIND_MS = 2 * 3_600_000;
 
 /** One source's file, or null when it is missing, unreadable or stale. */
 function load(file: string): { data: HedgeDeskFile; asOf: string } | null {
@@ -125,9 +128,14 @@ export async function getHedgeDesk(example = false): Promise<HedgeDesk> {
   const fromBridge = { QQQ: usableChain(bridge?.data.chains?.QQQ), SMH: usableChain(bridge?.data.chains?.SMH) };
   const fromSensa = { QQQ: usableChain(sensa?.data.chains?.QQQ), SMH: usableChain(sensa?.data.chains?.SMH) };
   const count = (c: { QQQ: DeskChain | null; SMH: DeskChain | null }) => (c.QQQ ? 1 : 0) + (c.SMH ? 1 : 0);
+  // The bridge rewrites its file every hour of the session. Hours behind Sensa's
+  // with the market open, it has stopped (its Schwab sign-in lapsed) and Sensa's
+  // file is the live one.
+  const bridgeBehind = bridge != null && sensa != null && marketOpen() && Date.parse(sensa.asOf) - Date.parse(bridge.asOf) > BRIDGE_BEHIND_MS;
   let chainSource: DeskSource | null = null;
-  if (count(fromBridge) > 0 && count(fromBridge) >= count(fromSensa)) chainSource = "bridge";
+  if (!bridgeBehind && count(fromBridge) > 0 && count(fromBridge) >= count(fromSensa)) chainSource = "bridge";
   else if (count(fromSensa) > 0) chainSource = "sensa";
+  else if (count(fromBridge) > 0) chainSource = "bridge";
   const chains = chainSource === "bridge" ? fromBridge : chainSource === "sensa" ? fromSensa : { QQQ: null, SMH: null };
   const asOf = chainSource === "bridge" ? (bridge?.asOf ?? null) : chainSource === "sensa" ? (sensa?.asOf ?? null) : null;
 
@@ -152,8 +160,9 @@ export async function getHedgeDesk(example = false): Promise<HedgeDesk> {
     const next = num(f?.vx?.next?.price);
     return front != null && next != null ? [front, next] : null;
   };
-  const quoted = pair(bridge?.data);
-  const implied = quoted ? null : pair(sensa?.data);
+  const fresh = bridgeBehind ? pair(sensa?.data) : null;
+  const quoted = fresh ? null : pair(bridge?.data);
+  const implied = fresh ?? (quoted ? null : pair(sensa?.data));
   const curve = quoted ?? implied;
 
   const jumps = [bridge?.data.vol?.vixChgPct, bridge?.data.vol?.vxnChgPct, sensa?.data.vol?.vixChgPct, sensa?.data.vol?.vxnChgPct].filter(

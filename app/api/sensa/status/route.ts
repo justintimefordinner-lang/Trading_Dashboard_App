@@ -4,6 +4,7 @@
 import { DEMO_MODE } from "@/lib/demo";
 import { sensaAuthStatus } from "@/lib/sensa-auth";
 import { sensaDeskStatus } from "@/lib/sensa-desk";
+import { sensaMarketStatus } from "@/lib/sensa-market";
 
 export const dynamic = "force-dynamic";
 
@@ -11,5 +12,5 @@ export async function GET() {
   if (DEMO_MODE) {
     return Response.json({ connected: false, savedAt: null, expiresAt: null, awaiting: false, authorizationUrl: null, fetching: false, lastFetchAt: null, summary: null, lastError: null, refused: false });
   }
-  return Response.json({ ...sensaAuthStatus(), ...sensaDeskStatus() });
+  return Response.json({ ...sensaAuthStatus(), ...sensaDeskStatus(), market: sensaMarketStatus() });
 }

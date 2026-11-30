@@ -23,6 +23,7 @@ import { refreshSensaAndWait, refreshSensaIfStale, sensaDeskStatus } from "./sen
 import { marketDay, readHedgeLog, recordHedgeLog } from "./hedge-log";
 import { hedgeLogLine, hedgeNeeds, hedgeReading } from "./hedge-reading";
 import { hedgeBrief } from "./hedge-brief";
+import { refreshSensaMarketIfStale } from "./sensa-market";
 
 const FILE = path.join(process.cwd(), "data", "hedge-daily.json");
 /** When the routine runs by itself, each weekday. `at` is minutes past midnight on
@@ -151,6 +152,7 @@ async function tick(): Promise<void> {
   // Keep Sensa's readings current whether or not a page is open: VXN on the
   // volatility pages comes from them. It fetches only when its file is stale.
   refreshSensaIfStale();
+  refreshSensaMarketIfStale();
   try {
     const now = new Date();
     const day = marketDay(now);

@@ -328,7 +328,7 @@ export function SecurityChart({ watchlist, initialSymbol }: { watchlist: string[
               Last Close
             </span>
             {data.callWall == null && data.putWall == null && (
-              <span className="text-[10px]">walls appear for held names (≥100 sh)</span>
+              <span className="text-[10px]">no gamma walls for this ticker</span>
             )}
           </div>
           <div ref={containerRef} />

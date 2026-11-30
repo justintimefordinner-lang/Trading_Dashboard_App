@@ -67,6 +67,8 @@ function aggregateHoldings(data: Record<string, { equities: { symbol: string; qt
   }));
 }
 
+const stamp = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
+
 // Valid deep-link targets for ?vehicle= (the tab keys, including the Covered tab).
 const VEHICLE_KEYS = new Set(["CSP", "LEAP", "Bull Put Spread", "Bear Call Spread", "Covered"]);
 
@@ -108,6 +110,13 @@ export default async function ResearchPage({
         }
         subtitle={`Approved universe · ${approved.length} names${data ? "" : " · sync pending"}`}
       />
+
+      {data?.meta.priceFrom === "sensa" && (
+        <Card className="mt-3 px-4 py-3 text-[12px] leading-relaxed text-amber-200">
+          The data bridge has stopped updating, so prices here are from Sensa Market{data.meta.priceAsOf ? ` (${stamp(data.meta.priceAsOf)})` : ""}. RSI, MACD and
+          the setup scores are as the bridge last worked them out ({stamp(data.meta.asOf)}). Reconnect Schwab in Settings to bring them current.
+        </Card>
+      )}
 
       {/* Morning Brief — the pre-open read: regime gate, CSP board, VRP heat map, gamma walls. */}
       <Link href="/briefing" className="mt-3 block active:opacity-80">

@@ -14,6 +14,7 @@ import { getVixSnapshot } from "@/lib/vix-data";
 import { assessVix, REGIME_COLORS, type Regime } from "@/lib/vix";
 import { assessVxn, compareVixVxn, VXN_REGIME_COLORS, type VxnRegime } from "@/lib/vxn";
 import { netCashValue } from "@/lib/calc";
+import { getSensaMarket, type SensaMarketFile } from "@/lib/sensa-market-file";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +43,7 @@ export default async function VixPage() {
   // Independent of the bridge (straight from Yahoo), so it renders even when
   // there's no VIX snapshot; null on any failure just drops the section.
   const mes = await getMesQuote();
+  const sensa = getSensaMarket(snap.meta.source === "example");
 
   return (
     <main className="px-4">
@@ -80,6 +82,7 @@ export default async function VixPage() {
             totalValue={data.summary.totalValue}
             optionsBuyingPower={data.summary.optionsBuyingPower ?? 0}
             mes={mes}
+            sensa={sensa}
           />
         )}
 
@@ -95,7 +98,9 @@ function VixBody({
   uncommitted,
   totalValue,
   optionsBuyingPower,
+  sensa,
 }: {
+  sensa?: SensaMarketFile | null;
   vix: NonNullable<ReturnType<typeof getVixSnapshot>>;
   uncommitted: number; // cash after commitments, signed (calc.netCashValue)
   totalValue: number;
@@ -204,6 +209,9 @@ function VixBody({
         <MesCard mes={mes} />
       </div>
 
+      {/* Dealer positioning and sentiment, read from Sensa Market when it is connected. */}
+      {sensa && (sensa.market.spx || sensa.market.fearGreed || sensa.market.tide) && <Positioning market={sensa.market} asOf={sensa.meta.asOf} />}
+
       {/* Action */}
       <SectionTitle>What to do now</SectionTitle>
       <Card className={`px-4 py-3`}>
@@ -268,6 +276,82 @@ function VixBody({
         Source: {vix.source}. As of {vix.asof}.
         <DataRefresh status={feed} />
       </p>
+    </>
+  );
+}
+
+// Dollars in short form: $461M, $1.2B, with the sign kept.
+function shortMoney(n: number): string {
+  const a = Math.abs(n);
+  const sign = n < 0 ? "−" : "";
+  if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(1)}B`;
+  if (a >= 1e6) return `${sign}$${Math.round(a / 1e6)}M`;
+  return `${sign}$${Math.round(a / 1e3)}K`;
+}
+
+/** SPX dealer gamma, the fear and greed score and the session's net option
+ *  premium, as Sensa Market reads them (lib/sensa-market.ts). */
+function Positioning({ market, asOf }: { market: SensaMarketFile["market"]; asOf: string }) {
+  const g = market.spx;
+  const fg = market.fearGreed;
+  const tide = market.tide;
+  const level = (n: number | null) => (n != null ? n.toLocaleString("en-US", { maximumFractionDigits: 0 }) : "—");
+  const when = new Date(asOf).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Denver" });
+  const levels: [string, number | null][] = g
+    ? [
+        ["Put wall", g.putWall],
+        ["Gamma flip", g.flip],
+        ["Call wall", g.callWall],
+        ["Max pain", g.maxPain],
+      ]
+    : [];
+  return (
+    <>
+      <SectionTitle>Dealer positioning</SectionTitle>
+      <Card className="px-4 py-3">
+        {g && (
+          <>
+            <div className="text-xs text-muted">S&amp;P 500 dealer gamma{g.spot != null ? ` · SPX ${level(g.spot)}` : ""}</div>
+            <div className={`mt-0.5 text-sm font-semibold ${g.net === "pos" ? "text-emerald-300" : "text-rose-300"}`}>
+              {g.net === "pos" ? "Positive: dealers damp moves" : "Negative: dealers add to moves"}
+            </div>
+            <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+              {levels.map(([label, value]) => (
+                <div key={label} className="rounded-lg bg-surface-2/60 px-1 py-2">
+                  <div className="text-[9px] uppercase tracking-wide text-muted">{label}</div>
+                  <div className="tabular mt-0.5 text-sm font-semibold">{level(value)}</div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              From the next four SPX expirations. The put wall tends to hold as support and the call wall as resistance. Above the flip, dealer
+              hedging steadies the index; below it, hedging pushes the same way the index is already moving.
+            </p>
+          </>
+        )}
+        {(fg || tide) && (
+          <div className={`grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] ${g ? "mt-3 border-t border-border pt-3" : ""}`}>
+            {fg && (
+              <>
+                <span className="text-muted">Fear and greed{fg.date ? ` (${fg.date})` : ""}</span>
+                <span className="text-right text-text">
+                  {Math.round(fg.score)} · {fg.label}
+                  {fg.cnn != null ? ` · CNN ${Math.round(fg.cnn)}` : ""}
+                </span>
+              </>
+            )}
+            {tide && (
+              <>
+                <span className="text-muted">Net option premium{tide.date ? ` (${tide.date})` : ""}</span>
+                <span className="text-right text-text">
+                  calls {shortMoney(tide.netCallPremium)} · puts {shortMoney(tide.netPutPremium)}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+        <p className="mt-2 text-[10px] text-muted">Sensa Market · read {when}</p>
+      </Card>
     </>
   );
 }

@@ -157,6 +157,23 @@ function RegimeBanner({ r }: { r: AmReport["regime"] }) {
   );
 }
 
+// Dollars in short form: $461M, $1.2B.
+function bigMoney(n: number): string {
+  const a = Math.abs(n);
+  if (a >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+  if (a >= 1e6) return `$${Math.round(n / 1e6)}M`;
+  if (a >= 1e3) return `$${Math.round(n / 1e3)}K`;
+  return `$${Math.round(n)}`;
+}
+
+// Which side carried more dollars, as a share: "56% bullish".
+function flowLean(up: number, down: number): string {
+  const total = up + down;
+  if (!(total > 0)) return "no lean";
+  const share = Math.round((Math.max(up, down) / total) * 100);
+  return share < 53 ? "balanced" : `${share}% ${up >= down ? "bullish" : "bearish"}`;
+}
+
 function BoardRow({ row, highlight = false }: { row: AmBoardRow; highlight?: boolean }) {
   const [open, setOpen] = usePersistentState(`amboard:${row.sym}`, false);
   const g = row.gamma;
@@ -231,6 +248,9 @@ function BoardRow({ row, highlight = false }: { row: AmBoardRow; highlight?: boo
             <span>Beta</span><span className="text-right text-text">{row.beta?.toFixed(2) ?? "—"}</span>
             {row.erDate && (<><span>Earnings</span><span className="text-right text-text">{row.erDate}{row.erDays != null ? ` · ${row.erDays}d` : ""}{row.erSpansPut ? " · spans put" : ""}</span></>)}
             {g && (<><span>Gamma</span><span className="text-right text-text">{g.net === "pos" ? "positive" : "negative"} · flip {g.flip != null ? `$${g.flip}` : "—"} · wall ${g.callWall ?? "—"}/{g.putWall ?? "—"}</span></>)}
+            {row.sensa?.maxPain != null && (<><span>Max pain</span><span className="text-right text-text">${row.sensa.maxPain}</span></>)}
+            {row.sensa?.flow && (<><span>Options flow</span><span className="text-right text-text">calls {bigMoney(row.sensa.flow.callPremium)} · puts {bigMoney(row.sensa.flow.putPremium)} · {flowLean(row.sensa.flow.bullishPremium, row.sensa.flow.bearishPremium)}</span></>)}
+            {row.sensa?.darkPool && (<><span>Dark pool</span><span className="text-right text-text">{bigMoney(row.sensa.darkPool.totalValue)} · {flowLean(row.sensa.darkPool.buyValue, row.sensa.darkPool.sellValue)}</span></>)}
             <span>Group</span><span className="text-right text-text">{row.group}</span>
           </div>
         </div>
@@ -489,6 +509,8 @@ export function AmReportView({
             <span className="text-text">call wall</span> (resistance), and the{" "}
             <span className="text-text">flip</span> (where hedging shifts from damping moves to amplifying them).
             Positive net is price-stabilizing; negative is gap-prone.
+            With Sensa Market connected these levels, IV rank, options flow and dark-pool totals are Sensa's own readings;
+            without it, gamma is the bridge's estimate from open interest and IV rank builds from its own daily log.
           </div>
         </dl>
       </div>

@@ -9,6 +9,7 @@ import type { Account, Snapshot } from "./types";
 import { isExampleMode } from "./example-mode";
 import { exampleSnapshot } from "./example";
 import { readAllJson } from "./data-dirs";
+import { getSensaMarket } from "./sensa-market-file";
 
 export const SNAPSHOT_PATH = path.join(process.cwd(), "data", "snapshot.json");
 export const REQUEST_PATH = path.join(process.cwd(), "data", "refresh-request.json");
@@ -55,9 +56,29 @@ export function readLiveSnapshot(): Snapshot | null {
   return parts.length ? mergeSnapshots(parts) : null;
 }
 
+/** Dealer-gamma walls on held stock, from Sensa Market when it is connected. The
+ *  bridge can only estimate them from open interest, and only for 100 shares or
+ *  more; Sensa's reading replaces that estimate and covers every holding. */
+function withSensaGamma(snap: Snapshot): Snapshot {
+  if (snap === exampleSnapshot) return snap;
+  const market = getSensaMarket();
+  if (!market) return snap;
+  const data: Snapshot["data"] = {};
+  for (const [id, acct] of Object.entries(snap.data)) {
+    data[id] = {
+      ...acct,
+      equities: acct.equities.map((e) => {
+        const g = market.tickers[e.symbol.toUpperCase()]?.gamma;
+        return g ? { ...e, gamma: { flip: g.flip, callWall: g.callWall, putWall: g.putWall, net: g.net } } : e;
+      }),
+    };
+  }
+  return { ...snap, data };
+}
+
 export async function getSnapshot(): Promise<Snapshot> {
   if (await isExampleMode()) return exampleSnapshot;
-  return readSnapshotFile();
+  return withSensaGamma(readSnapshotFile());
 }
 
 export interface RefreshRequest {
