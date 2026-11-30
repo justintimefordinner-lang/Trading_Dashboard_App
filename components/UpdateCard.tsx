@@ -54,7 +54,13 @@ export function UpdateCard() {
     const id = setInterval(async () => {
       if (Date.now() - startedAt.current > 10 * 60_000) {
         setPhase("error");
-        setMessage("The update is taking longer than ten minutes. Check docker compose ps in the install folder.");
+        // Say what to type, and where: "check docker compose ps" read as a file name to one user.
+        const byHand = "open Terminal on the computer that runs the app and paste:  cd ~/portfolio-manager && docker compose pull && docker compose up -d  (use your own folder if you installed somewhere else). It updates everything and restarts the updater.";
+        setMessage(
+          phase === "requested"
+            ? `The updater never picked the request up in ten minutes, so it is stopped or stuck on an earlier try. To update by hand, ${byHand}`
+            : `The update is taking longer than ten minutes. To finish it by hand, ${byHand}`,
+        );
         return;
       }
       try {
