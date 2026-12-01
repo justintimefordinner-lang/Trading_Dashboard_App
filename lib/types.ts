@@ -32,6 +32,7 @@ export interface Equity {
   accountIndex?: number; // Combined View only: the account's position in the combined set, which picks its marker colour
   dayChange?: number | null; // per-share $ move today (vs prior close), for Top Movers
   coveredCalls?: CoveredCallQuote[]; // ~30Δ call premiums at 1–4 week tenors (holdings ≥100 sh)
+  callChain?: CallChainQuote[]; // every call with a bid 7–21 days out, at the money or above (holdings ≥100 sh)
   bbSigma?: number | null; // current price's σ from its 20-day mean (−2 = lower band)
   gamma?: GammaWalls | null; // naive dealer-gamma walls from option OI (holdings ≥100 sh)
   priceHistory?: number[] | null; // last ~7 daily closes (oldest→newest), for the expanded mini chart
@@ -57,6 +58,16 @@ export interface CoveredCallQuote {
   annPct: number | null; // premPct annualized (×365/dte)
   oi: number;
   bbSigma?: number | null; // this call strike's σ from the underlying's 20-day mean
+}
+
+/** One call from the bridge's full list: what the covered-call rule picks from. */
+export interface CallChainQuote {
+  exp: string; // YYYY-MM-DD
+  dte: number;
+  strike: number;
+  bid: number;
+  mark: number;
+  delta?: number | null;
 }
 
 export interface CryptoHolding {

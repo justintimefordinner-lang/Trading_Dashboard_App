@@ -5,6 +5,7 @@
 // Server-only.
 import fs from "node:fs";
 import path from "node:path";
+import { sensaAccessToken } from "./sensa-auth";
 
 export const SENSA_MARKET_PATH = path.join(process.cwd(), "data", "sensa-market.json");
 /** A file older than this is from another market; readers drop it. */
@@ -77,9 +78,13 @@ export function readSensaMarketFile(): SensaMarketFile | null {
   }
 }
 
-/** Sensa's market readings, or null when there are none or they are days old. */
+/** Sensa's market readings, or null when there are none, they are days old, or Sensa is
+ *  not connected. Null means every reader shows what the bridge calculated itself (its
+ *  own gamma walls, IV rank and prices), as before Sensa: a file left behind by a
+ *  connection that has since been removed must not keep overriding them. */
 export function getSensaMarket(example = false): SensaMarketFile | null {
   if (example) return null;
+  if (!sensaAccessToken()) return null;
   const file = readSensaMarketFile();
   if (!file) return null;
   const at = Date.parse(file.meta.asOf);

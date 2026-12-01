@@ -13,7 +13,7 @@
 //     (0.75 beat 0.60–0.80 in every period tested, by ~2 pts/yr over 0.60)
 //     close it once the shares are called away or it gets within 90 days of expiry
 //   * capital that isn't working: put it into a name the scan says pays
-import type { AccountData, CoveredCallQuote } from "./types";
+import type { AccountData } from "./types";
 import { capturedPct, daysToExpiry } from "./calc";
 import { capitalCommitted, holdBack, quantCapacity, quantFit, type QuantCapacity, type QuantScan } from "./quant";
 import { byTraderRank } from "./quant-rank";
@@ -160,8 +160,12 @@ export function checkPortfolio(data: AccountData, vix: number | null, scan: Quan
     if (contracts <= 0) continue;
     const eq = lots[0];
     const basis = lots.reduce((s, e) => s + e.qty * e.avgCost, 0) / shares;
-    const ladder = (eq.coveredCalls ?? []).filter((c) => c.dte >= R.callMinDte && c.dte <= R.callMaxDte && c.strike >= basis);
-    const weekly = (c: CoveredCallQuote) => c.mark / basis / (c.dte / 7);
+    // Every strike the bridge priced when it sent them (the backtest searched the whole
+    // chain); its four ~30-delta rows otherwise. The trader picks the same way.
+    type CallQuote = { dte: number; strike: number; mark: number; delta?: number | null };
+    const quotes: CallQuote[] = lots.find((e) => e.callChain?.length)?.callChain ?? eq.coveredCalls ?? [];
+    const ladder = quotes.filter((c) => c.mark > 0 && c.dte >= R.callMinDte && c.dte <= R.callMaxDte && c.strike >= basis);
+    const weekly = (c: CallQuote) => c.mark / basis / (c.dte / 7);
     const ok = ladder.filter((c) => weekly(c) >= R.callWeeklyMin);
     const already = sold ? `${shares} shares with ${sold} call${sold === 1 ? "" : "s"} already on. ` : "";
     if (ok.length) {

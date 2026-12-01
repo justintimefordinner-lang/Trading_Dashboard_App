@@ -1,10 +1,10 @@
 // The portfolio hedge (backtested 2026-10-14/15, QuantConnect runs 125 and 133):
 // SMH puts ~10% below spot, 6–12 months out (the pick lands on ~9), notional half
 // of committed capital, bought when the account is within 5% of its high with the
-// VIX under 20 and at least a quarter of the account committed; held; sold in three
-// pieces (30% at 2× its cost, 30% at 2.5×, the rest at 3×: run 160 of the Nov 2026
-// study, 31.8% a year against 30.0% for the whole lot at 2.5×) or inside 60 days of
-// expiry; nothing is rebought until the next new high. The trader runs the same rule
+// VIX under 20 and at least a quarter of the account committed; held; the whole lot
+// sold at 2.5× its cost or inside 60 days of expiry; nothing is rebought until the
+// next new high. (Selling in three pieces won for these puts alone, run 160, but lost
+// with the hedge playbook running on top, run 161, so it is one lot again.) The trader runs the same rule
 // (its suggest.py H dict); this is the read-only view of it for the selected account.
 import type { AccountData } from "./types";
 import { capitalCommitted } from "./quant";
@@ -13,9 +13,7 @@ export const HEDGE = {
   sym: "SMH",
   frac: 0.5, // of committed capital
   otm: 0.1, // strike below spot
-  t1: 2, // 30% of the lot is sold at this multiple of cost,
-  t2: 2.5, // 30% more at this one,
-  t3: 3, // and the rest at this one
+  tp: 2.5, // the whole lot is sold at this multiple of its cost
   longDays: 150, // a put bought this many days out or more is this hedge; a shorter one is the playbook's
   vixMax: 20,
   minInvested: 0.25,
@@ -51,7 +49,7 @@ export interface HedgeLot {
   ratio: number; // mark ÷ entry
   dte: number;
   exit: "take profit" | "expiry" | null;
-  step: string | null; // which piece of the exit ladder the lot has reached, in words
+  step: string | null; // what the take-profit asks for, in words
 }
 
 export interface HedgePick {
@@ -100,15 +98,8 @@ export function hedgeLots(data: AccountData, today = new Date()): HedgeLot[] {
       const entry = o.entryPerShare ?? 0;
       const ratio = entry > 0 ? o.mark / entry : 0;
       const d = dte(o.expiration, today);
-      const exit: HedgeLot["exit"] = entry > 0 && ratio >= HEDGE.t1 ? "take profit" : d >= 0 && d <= HEDGE.closeDte ? "expiry" : null;
-      const step =
-        exit !== "take profit"
-          ? null
-          : ratio >= HEDGE.t3
-            ? `sell the rest, at the ${HEDGE.t3}× step`
-            : ratio >= HEDGE.t2
-              ? `sell down to the last 40%, at the ${HEDGE.t2}× step`
-              : `sell 30%, at the ${HEDGE.t1}× step`;
+      const exit: HedgeLot["exit"] = entry > 0 && ratio >= HEDGE.tp ? "take profit" : d >= 0 && d <= HEDGE.closeDte ? "expiry" : null;
+      const step = exit === "take profit" ? `sell the lot, at ${HEDGE.tp}× its cost` : null;
       return { strike: o.strike, expiration: o.expiration, qty: o.qty, entry, mark: o.mark, ratio, dte: d, exit, step };
     });
 }

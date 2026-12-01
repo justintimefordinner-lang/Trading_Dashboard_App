@@ -222,8 +222,10 @@ export interface HedgeLot {
  *  exits and stays out of the playbook's budget, the way the backtest ran the two
  *  side by side (run 148). The trader draws the same line (playbook.py). */
 export const LONG_DATED_DAYS = 150;
-/** The long-dated hedge's exits, as multiples of its cost, and its last day (backtest run 160). */
-export const LONG_DATED_EXIT = { first: 2, second: 2.5, last: 3, closeDte: 60 } as const;
+/** The long-dated hedge's exit: the whole lot at this multiple of its cost, or this many
+ *  days before expiry. (Three pieces at 2×/2.5×/3× won alone, run 160, and lost beside the
+ *  playbook, run 161.) */
+export const LONG_DATED_EXIT = { takeProfit: 2.5, closeDte: 60 } as const;
 
 /** Days from the purchase to expiry; with no purchase date, the days left. */
 function tenorOf(o: { openedAt?: string | null; expiration: string }, today: Date): number {
@@ -310,12 +312,9 @@ function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: numb
   }
   if (raw.type === "put" && tenorOf(raw.long, today) >= LONG_DATED_DAYS) {
     const x = LONG_DATED_EXIT;
-    const steps = `30% goes at ${x.first}× its cost, 30% at ${x.second}× and the rest at ${x.last}×`;
     if (dte <= x.closeDte) return { tone: "sell", text: "Close it", why: `${dayWord(dte)} to expiry: a long-dated hedge is closed ${x.closeDte} days out and bought again only at a new account high.` };
-    if (multiple != null && multiple >= x.last) return { tone: "sell", text: "Sell the rest", why: `It is worth ${fmtX(multiple)} what it cost: ${steps}.` };
-    if (multiple != null && multiple >= x.second) return { tone: "sell", text: "Sell down to the last 40%", why: `It is worth ${fmtX(multiple)} what it cost: ${steps}.` };
-    if (multiple != null && multiple >= x.first) return { tone: "sell", text: "Sell 30%", why: `It is worth ${fmtX(multiple)} what it cost: ${steps}.` };
-    return { tone: "hold", text: "Hold", why: `A long-dated hedge (bought five months out or more), outside the playbook's budget: ${steps}, or it is closed ${x.closeDte} days before expiry.` };
+    if (multiple != null && multiple >= x.takeProfit) return { tone: "sell", text: "Sell all of it", why: `It is worth ${fmtX(multiple)} what it cost: a long-dated hedge is sold whole at ${x.takeProfit}× and bought again only at a new account high.` };
+    return { tone: "hold", text: "Hold", why: `A long-dated hedge (bought five months out or more), outside the playbook's budget: the whole lot is sold at ${x.takeProfit}× its cost, or closed ${x.closeDte} days before expiry.` };
   }
   if (raw.type === "put") {
     // A floor put (bought 1–2 weeks out, in Crisis) is not a far put: it has no ladder

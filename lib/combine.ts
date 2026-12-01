@@ -45,6 +45,7 @@ function mergeEquities(parts: Equity[][]): Equity[] {
       cur.avgCost = cur.qty ? cur._cost / cur.qty : 0;
       // Keep the first non-empty enrichment; fill gaps from later accounts.
       cur.coveredCalls = cur.coveredCalls ?? e.coveredCalls;
+      cur.callChain = cur.callChain ?? e.callChain;
       cur.gamma = cur.gamma ?? e.gamma;
       cur.bbSigma = cur.bbSigma ?? e.bbSigma;
       cur.priceHistory = cur.priceHistory ?? e.priceHistory;
