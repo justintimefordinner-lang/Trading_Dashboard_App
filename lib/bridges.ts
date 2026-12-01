@@ -49,6 +49,29 @@ export function bridges(): BridgeInfo[] {
   return list;
 }
 
+function accountIdsIn(dir: string): string[] {
+  try {
+    const snap = JSON.parse(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8")) as { accounts?: { id?: string }[] };
+    return (snap.accounts ?? []).map((a) => a.id).filter((id): id is string => typeof id === "string");
+  } catch {
+    return [];
+  }
+}
+
+/** The Schwab logins that own these accounts, going by each bridge's own snapshot. An
+ *  action meant for the account being viewed (Build history) goes to these only, not
+ *  to every login. Accounts no login owns: hand-tracked ones give nothing; anything
+ *  else (no snapshot written yet) falls back to the primary login, as before there
+ *  was more than one. */
+export function bridgesForAccounts(ids: string[]): BridgeInfo[] {
+  const want = new Set(ids);
+  const all = bridges();
+  const owners = all.filter((b) => accountIdsIn(path.dirname(b.statusPath)).some((id) => want.has(id)));
+  if (owners.length > 0) return owners;
+  const manual = new Set(accountIdsIn(path.join(DATA_DIR, "manual")));
+  return ids.length > 0 && ids.every((id) => manual.has(id)) ? [] : all.slice(0, 1);
+}
+
 /** Look up one bridge by id (defaults to the primary when id is missing/unknown-safe callers). */
 export function bridgeById(id: string | null | undefined): BridgeInfo | undefined {
   const wanted = (id || "primary").trim();

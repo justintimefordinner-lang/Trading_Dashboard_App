@@ -120,10 +120,22 @@ const TASK_INBOX_DIR = path.join(BRIDGE_DIR, "task_inbox");
 const BACKFILL_MARKER = path.join(TASK_INBOX_DIR, "backfill_history");
 const HISTORY_STATUS_PATH = path.join(process.cwd(), "data", "history-status.json");
 
-/** Drop the "rebuild full trade history" marker for the bridge. Write-only. */
-export function requestHistoryBackfill(): void {
-  fs.mkdirSync(TASK_INBOX_DIR, { recursive: true });
-  fs.writeFileSync(BACKFILL_MARKER, "");
+// Each Schwab login is its own bridge with its own task_inbox and its own status file
+// (base data/ for the primary login, data/<sub>/ for an extra one). With no bridge
+// given, the primary's, as before there was more than one.
+function historyPaths(bridge?: BridgeInfo): { marker: string; status: string } {
+  if (!bridge) return { marker: BACKFILL_MARKER, status: HISTORY_STATUS_PATH };
+  return {
+    marker: path.join(bridge.dir, "task_inbox", "backfill_history"),
+    status: path.join(path.dirname(bridge.statusPath), "history-status.json"),
+  };
+}
+
+/** Drop the "rebuild full trade history" marker for one bridge. Write-only. */
+export function requestHistoryBackfill(bridge?: BridgeInfo): void {
+  const { marker } = historyPaths(bridge);
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, "");
 }
 
 export interface HistoryStatus {
@@ -133,15 +145,44 @@ export interface HistoryStatus {
   updatedAt: string | null;
 }
 
-/** Read the bridge-written backfill status from the app's OWN data/ folder. */
-export function readHistoryStatus(): HistoryStatus {
+/** Read one bridge's backfill status from the app's OWN data/ folder. A request the
+ *  bridge has not picked up yet (the app's own marker is still there) reads as running,
+ *  so an older "done" is never taken for this run's. */
+export function readHistoryStatus(bridge?: BridgeInfo): HistoryStatus {
   const fallback: HistoryStatus = { status: "idle", counts: null, error: null, updatedAt: null };
+  const { marker, status } = historyPaths(bridge);
+  let cur = fallback;
   try {
-    const raw = fs.readFileSync(HISTORY_STATUS_PATH, "utf8");
-    return { ...fallback, ...(JSON.parse(raw) as Partial<HistoryStatus>) };
+    cur = { ...fallback, ...(JSON.parse(fs.readFileSync(status, "utf8")) as Partial<HistoryStatus>) };
   } catch {
-    return fallback;
+    cur = fallback;
   }
+  // The bridge removes the marker as it starts. One still there after ten minutes means
+  // that bridge is not running; it no longer counts, so the page does not wait on it forever.
+  let pending = false;
+  try {
+    pending = Date.now() - fs.statSync(marker).mtimeMs < 600_000;
+  } catch {
+    pending = false;
+  }
+  return pending ? { ...cur, status: "running", error: null } : cur;
+}
+
+/** Several logins' statuses as one, for a view that spans them (the Combined View):
+ *  running while any is, an error if any failed, done when all are, counts added up. */
+export function mergeHistoryStatus(parts: HistoryStatus[]): HistoryStatus {
+  if (parts.length === 0) return { status: "idle", counts: null, error: null, updatedAt: null };
+  if (parts.length === 1) return parts[0];
+  const updatedAt = parts.map((p) => p.updatedAt ?? "").join("|") || null;
+  if (parts.some((p) => p.status === "running")) return { status: "running", counts: null, error: null, updatedAt };
+  const failed = parts.find((p) => p.status === "error");
+  if (failed) return { status: "error", counts: null, error: failed.error, updatedAt };
+  if (parts.every((p) => p.status === "done")) {
+    const counts: Record<string, number> = {};
+    for (const p of parts) for (const [k, v] of Object.entries(p.counts ?? {})) if (typeof v === "number") counts[k] = (counts[k] ?? 0) + v;
+    return { status: "done", counts, error: null, updatedAt };
+  }
+  return { status: "idle", counts: null, error: null, updatedAt };
 }
 
 // ── Morning Brief refresh: write-only trigger + one-way status read ──
