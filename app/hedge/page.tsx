@@ -113,7 +113,7 @@ const WHAT_WE_BUY: { setting: HedgeSetting; main: string; crash: string; skip: s
     main: "Keep the put spreads already on and the last 40% of the far puts bought in Calm. New money only into a crisis spread, 6–10 weeks out: buy a put 10% below, sell one 20% below.",
     crash: "A VIX call spread only while VIX futures are under 27. Sell 30% of any far put, or half of any VIX spread, that has doubled.",
     skip: "Any spread over $16. Crisis spread over 0.8% of QQQ's price, or 1.6% of SMH's.",
-    when: "On down days, in small pieces.",
+    when: "Any day the crisis spread is under its skip line, up days included. A green day is preferred, because the same hedge costs less when the market is up. Two halves 2–3 days apart; a third piece only on a 3%+ down day or a new low.",
   },
   {
     setting: "crisis",
@@ -131,7 +131,7 @@ const DESK_NUMBERS: [string, string][] = [
   ["Account-based exits", "Hedges up 2.5% of the account: sell half of each spread. Hedges have covered a quarter of the loss: sell half of the book, keep half."],
   ["Roll", "A spread or put that is paying with 10 days to expiry is rolled to a similar one further out. One that is near worthless is left to expire."],
   ["QQQ / SMH split", "Half and half by dollars. 60% SMH and 40% QQQ when the VXN − VIX gap is over 8. SMH insurance costs about twice QQQ's, so SMH gets spreads."],
-  ["Clip timing", "Two halves 2–3 days apart (Calm: thirds on three Fridays; Stressed: small pieces on down days). Never on a day VIX or VXN is up more than 15%. Work orders from 7:00 a.m. Pacific, not at the open."],
+  ["Clip timing", "Two halves 2–3 days apart (Calm: thirds on three Fridays). Any day the hedge is under its skip line, up days included: green days are preferred, because the same hedge costs less when the market is up. A third piece only on a 3%+ down day or a new low. Never on a day VIX or VXN is up more than 15%. Work orders from 7:00 a.m. Pacific, not at the open."],
   ["Limit prices", "Buy at the mid plus a third of the bid-ask spread. Sell at the mid minus a third. Never chase."],
   ["After a sale", "Half of every profit funds the next round; half stays in cash as protection already collected. It is not spent the same week on more insurance at panic prices. Buy again only on a new low, or when the dial moves back to Calm or Uneasy."],
   ["Stock-equivalents", "A sold put counts as about 30% of the stock (its delta when known). A LEAPS call counts as about 75%. A leveraged fund counts at its leverage."],

@@ -1,7 +1,7 @@
 // The Hedge Desk: a standing index-put program, read off four numbers.
 //
 // The rules come from "How We Protect the Portfolio — Client Hedge Playbook"
-// (Nov 10, 2026), itself adapted from Hari Krishnan's The Second Leg Down. The
+// (Nov 30, 2026 release), itself adapted from Hari Krishnan's The Second Leg Down. The
 // playbook is a dial with four settings (Calm, Uneasy, Stressed, Crisis). The
 // setting says how much to spend on insurance this quarter, what to buy, the price
 // above which a round is skipped, and when a hedge that is paying gets sold.
@@ -420,7 +420,8 @@ export const BOOK_CAP = 0.03; // premium at risk in the whole book, at any time
 export const CLIPS: Record<HedgeSetting, { n: number; how: string }> = {
   calm: { n: 3, how: "a third on each of three Fridays; extra any week VIX closes under 15" },
   uneasy: { n: 2, how: "two halves, 2–3 days apart" },
-  stressed: { n: 3, how: "small pieces, on down days" },
+  // The Nov 30, 2026 release: any day under the skip line, where the Nov 10 one said "on down days, in small pieces".
+  stressed: { n: 2, how: "two halves 2–3 days apart, on any day the crisis spread is under its skip line (a green day is preferred: the same hedge costs less when the market is up); a third piece only on a 3%+ down day or a new low" },
   crisis: { n: 1, how: "a floor put at most, while the other hedges are being sold" },
 };
 
