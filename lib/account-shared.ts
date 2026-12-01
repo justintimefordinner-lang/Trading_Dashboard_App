@@ -12,6 +12,21 @@ export const ACCOUNT_COOKIE = "account";
 export const COMBINE_COOKIE = "combineAccounts";
 export const COMBINED_ID = "combined";
 export const COMBINED_LABEL = "Combined View";
+// The name given to the Combined View in Settings (optional; per browser, like the set itself).
+export const COMBINE_NAME_COOKIE = "combineName";
+export const COMBINE_NAME_MAX = 40;
+
+/** A name as it is stored and shown: trimmed, one line, nothing a cookie cannot carry. */
+export function cleanCombineName(raw: string | undefined | null): string {
+  if (!raw) return "";
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    /* keep raw */
+  }
+  return decoded.replace(/[%;,]/g, " ").replace(/\s+/g, " ").trim().slice(0, COMBINE_NAME_MAX);
+}
 
 /** Display label for an account, e.g. "Agentic" or "Individual". */
 export function accountLabel(a: Account): string {
@@ -32,13 +47,13 @@ export function parseCombineIds(raw: string | undefined | null): string[] {
 }
 
 /** The synthetic Account the combined view presents itself as. */
-export function combinedAccount(members: Account[]): Account {
+export function combinedAccount(members: Account[], name = ""): Account {
   return {
     id: COMBINED_ID,
     mask: `${members.length} account${members.length === 1 ? "" : "s"}`,
     type: "all",
     brokerageType: "combined",
-    nickname: COMBINED_LABEL,
+    nickname: name || COMBINED_LABEL,
     isDefault: false,
   };
 }

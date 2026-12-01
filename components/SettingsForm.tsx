@@ -221,6 +221,7 @@ export function SettingsForm({
   accounts = [],
   combineIds = [],
   combinedSelected = false,
+  combineName = "",
   manual = [],
 }: {
   initialIntervals: Intervals;
@@ -230,6 +231,7 @@ export function SettingsForm({
   accounts?: CombineAccountOption[];
   combineIds?: string[];
   combinedSelected?: boolean;
+  combineName?: string;
 }) {
   const multi = bridges.length > 1;
   return (
@@ -252,11 +254,11 @@ export function SettingsForm({
         title="Combine views"
         subtitle={
           combineIds.length > 0
-            ? `Combined View is on · ${combineIds.length} of ${accounts.length} accounts`
+            ? `${combineName || "Combined View"} is on · ${combineIds.length} of ${accounts.length} accounts`
             : "Merge accounts into one Combined View"
         }
       >
-        <CombineViews accounts={accounts} initialIds={combineIds} combinedSelected={combinedSelected} />
+        <CombineViews accounts={accounts} initialIds={combineIds} initialName={combineName} combinedSelected={combinedSelected} />
       </MenuItem>
       <MenuItem title="Refresh intervals" subtitle="How often each data source updates">
         <IntervalsSection initialIntervals={initialIntervals} />

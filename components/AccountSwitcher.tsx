@@ -6,9 +6,10 @@ import type { Account } from "@/lib/types";
 import {
   ACCOUNT_COOKIE,
   COMBINE_COOKIE,
+  COMBINE_NAME_COOKIE,
   COMBINED_ID,
-  COMBINED_LABEL,
   accountLabel,
+  cleanCombineName,
   combinedAccount,
   parseCombineIds,
   readClientCookie,
@@ -36,6 +37,7 @@ export function AccountSwitcher({
   // Accounts picked in Settings → Combine views. Read client-side from the
   // cookie so no page has to pass it down; empty means the Combined View is off.
   const [combineIds, setCombineIds] = useState<string[]>([]);
+  const [combineName, setCombineName] = useState(""); // the name it was given there, if any
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -55,11 +57,12 @@ export function AccountSwitcher({
   useEffect(() => {
     const known = new Set(accounts.map((a) => a.id));
     setCombineIds(parseCombineIds(readClientCookie(COMBINE_COOKIE)).filter((id) => known.has(id)));
+    setCombineName(cleanCombineName(readClientCookie(COMBINE_NAME_COOKIE)));
   }, [accounts]);
 
   const members = accounts.filter((a) => combineIds.includes(a.id));
   const combinedOn = members.length > 0;
-  const combined = combinedAccount(members);
+  const combined = combinedAccount(members, combineName);
   const current =
     selectedId === COMBINED_ID ? combined : (accounts.find((a) => a.id === selectedId) ?? accounts[0]);
 
@@ -123,7 +126,7 @@ export function AccountSwitcher({
               className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2.5 text-left active:bg-surface-2"
             >
               <div className="min-w-0">
-                <div className="text-sm font-medium">{COMBINED_LABEL}</div>
+                <div className="text-sm font-medium">{accountLabel(combined)}</div>
                 <div className="truncate text-[11px] text-muted">{members.map(accountLabel).join(" + ")}</div>
               </div>
               {selectedId === COMBINED_ID && check}

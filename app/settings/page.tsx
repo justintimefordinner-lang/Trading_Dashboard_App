@@ -6,7 +6,7 @@ import { readEnvFile } from "@/lib/env-file";
 import { getSimSkew } from "@/lib/sim-skew";
 import { readManualFile } from "@/lib/manual-positions";
 import { getSnapshot } from "@/lib/snapshot";
-import { getCombineIds, getSelectedAccountId, COMBINED_ID, accountLabel } from "@/lib/account";
+import { getCombineIds, getCombineName, getSelectedAccountId, COMBINED_ID, accountLabel } from "@/lib/account";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export default async function SettingsPage() {
   const env = readEnvFile(BRIDGE_ENV_PATH);
   const bridgeList = bridges().map((b) => ({ id: b.id, label: b.label }));
   const snap = await getSnapshot();
-  const [combineIds, selectedId] = await Promise.all([getCombineIds(snap), getSelectedAccountId(snap)]);
+  const [combineIds, selectedId, combineName] = await Promise.all([getCombineIds(snap), getSelectedAccountId(snap), getCombineName()]);
   const accounts = snap.accounts.map((a) => ({ id: a.id, label: accountLabel(a), mask: a.mask, type: a.type }));
 
   return (
@@ -39,6 +39,7 @@ export default async function SettingsPage() {
           manual={readManualFile().accounts}
           accounts={accounts}
           combineIds={combineIds}
+          combineName={combineName}
           combinedSelected={selectedId === COMBINED_ID}
         />
       </div>

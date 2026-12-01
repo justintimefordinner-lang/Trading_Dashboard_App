@@ -6,7 +6,7 @@
 // With nothing ticked the Combined View disappears from the account switcher.
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ACCOUNT_COOKIE, COMBINE_COOKIE, COMBINED_ID, writeClientCookie } from "@/lib/account-shared";
+import { ACCOUNT_COOKIE, COMBINE_COOKIE, COMBINE_NAME_COOKIE, COMBINE_NAME_MAX, COMBINED_ID, COMBINED_LABEL, cleanCombineName, writeClientCookie } from "@/lib/account-shared";
 
 export interface CombineAccountOption {
   id: string;
@@ -18,15 +18,29 @@ export interface CombineAccountOption {
 export function CombineViews({
   accounts,
   initialIds,
+  initialName = "",
   combinedSelected,
 }: {
   accounts: CombineAccountOption[];
   initialIds: string[];
+  initialName?: string;
   combinedSelected: boolean;
 }) {
   const router = useRouter();
   const [ids, setIds] = useState<Set<string>>(() => new Set(initialIds));
+  const [name, setName] = useState(initialName);
+  const [savedName, setSavedName] = useState(initialName);
   const [pending, startTransition] = useTransition();
+
+  // The name is optional: empty goes back to "Combined View". Saved on Save, Enter, or leaving the box.
+  function saveName() {
+    const clean = cleanCombineName(name);
+    setName(clean);
+    if (clean === savedName) return;
+    setSavedName(clean);
+    writeClientCookie(COMBINE_NAME_COOKIE, clean || null);
+    startTransition(() => router.refresh());
+  }
 
   function persist(next: Set<string>) {
     setIds(next);
@@ -96,6 +110,37 @@ export function CombineViews({
         })}
       </ul>
 
+      <label className="mt-3 block">
+        <span className="block text-[11px] text-muted">Name (optional): what the combined view is called in the account switcher and page headers</span>
+        <span className="mt-1 flex items-center gap-2">
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={saveName}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                saveName();
+              }
+            }}
+            maxLength={COMBINE_NAME_MAX}
+            placeholder={COMBINED_LABEL}
+            enterKeyHint="done"
+            autoComplete="off"
+            className="min-w-0 flex-1 rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-text placeholder:text-muted"
+          />
+          <button
+            type="button"
+            onClick={saveName}
+            disabled={cleanCombineName(name) === savedName}
+            className="shrink-0 rounded-lg bg-surface-2 px-3 py-2 text-xs font-medium text-text ring-1 ring-inset ring-border disabled:opacity-40 active:opacity-70"
+          >
+            {cleanCombineName(name) === savedName && savedName ? "Saved" : "Save"}
+          </button>
+        </span>
+      </label>
+
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -103,7 +148,7 @@ export function CombineViews({
           disabled={pending || ids.size === 0}
           className="rounded-lg bg-sky-500/15 px-3 py-2 text-sm font-semibold text-sky-300 ring-1 ring-inset ring-sky-500/30 disabled:opacity-40 active:opacity-70"
         >
-          {combinedSelected ? "Back to Combined View" : "View combined"}
+          {combinedSelected ? `Back to ${savedName || COMBINED_LABEL}` : savedName ? `View ${savedName}` : "View combined"}
         </button>
         {ids.size < accounts.length && (
           <button type="button" onClick={selectAll} disabled={pending} className="text-xs text-muted active:opacity-60">
