@@ -4,7 +4,9 @@ import { ShowAmounts } from "@/components/privacy";
 import { TraderList } from "@/components/TraderList";
 import { TraderRunButton } from "@/components/TraderRunButton";
 import { PaperTrades } from "@/components/PaperTrades";
-import { describePass, orderSuggestions, readPaper, readSuggestions, traderPresent } from "@/lib/trader";
+import { TraderGroups } from "@/components/TraderGroups";
+import { describePass, orderSuggestions, readPaper, readSuggestions, readTraderGroups, traderPresent } from "@/lib/trader";
+import { readLiveSnapshot } from "@/lib/snapshot";
 import { Amt } from "@/components/privacy";
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
@@ -22,6 +24,12 @@ export default async function TraderPage() {
   const paper = readPaper();
   const pm = paper?.meta;
   const paperPnl = pm ? pm.totalValue - pm.startingCash : 0;
+  // Accounts that can be combined: everything the dashboard shows but the paper account,
+  // named the way the trader names them.
+  const paperId = pm?.accountId ?? "manual-auto-trader";
+  const groupAccounts = (readLiveSnapshot()?.accounts ?? [])
+    .filter((a) => a.id !== paperId)
+    .map((a) => ({ id: a.id, label: a.nickname || `${a.type} ${a.mask}`.trim() }));
 
   return (
     <main className="px-4" data-wide="1">
@@ -72,6 +80,7 @@ export default async function TraderPage() {
             </details>
           </Card>
         )}
+        <TraderGroups accounts={groupAccounts} initial={readTraderGroups()} />
         {pm && (
           <Card className="mt-3 px-4 py-3">
             <div className="flex items-baseline justify-between gap-3">
@@ -104,7 +113,7 @@ export default async function TraderPage() {
           </Card>
         )}
         <div className="mt-3">
-          <TraderList initial={orderSuggestions(doc?.suggestions ?? [], m?.accounts ?? [])} />
+          <TraderList key={`${m?.asOf ?? ""}|${(m?.accounts ?? []).join("|")}`} initial={orderSuggestions(doc?.suggestions ?? [], m?.accounts ?? [])} current={m?.accounts ?? []} />
         </div>
       </ShowAmounts>
     </main>

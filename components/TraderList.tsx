@@ -26,13 +26,15 @@ const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
 const ACCOUNT_KEY = "trader-account"; // the last account picked, per browser
 
-export function TraderList({ initial }: { initial: Suggestion[] }) {
+export function TraderList({ initial, current = [] }: { initial: Suggestion[]; current?: string[] }) {
   const router = useRouter();
   const [rows, setRows] = useState(initial);
   const [busy, setBusy] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
-  // Account bubbles, in the order the rows arrive (dashboard order). "" is all.
-  const accounts = [...new Set(rows.map((s) => s.account).filter((a): a is string => !!a))];
+  // Account bubbles, in the order the rows arrive (dashboard order). "" is all. Only
+  // accounts the trader still runs (`current`) get one: an account that was removed,
+  // or is now part of combined accounts, keeps its old rows under All accounts only.
+  const accounts = [...new Set(rows.map((s) => s.account).filter((a): a is string => !!a))].filter((a) => current.length === 0 || current.includes(a));
   const [account, setAccount] = useState("");
   useEffect(() => {
     try {

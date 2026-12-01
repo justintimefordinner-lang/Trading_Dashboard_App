@@ -180,3 +180,31 @@ export function saveFeedback(key: string, status: SuggestionStatus): void {
   fs.mkdirSync(path.dirname(FEEDBACK_PATH), { recursive: true });
   fs.writeFileSync(FEEDBACK_PATH, JSON.stringify(cur, null, 2));
 }
+
+// Accounts the trader runs as one book ("Combine accounts" on the Trader page). The
+// app writes this file; the trader reads it on every pass and within seconds of a change.
+export const GROUPS_PATH = path.join(process.cwd(), "data", "trader-groups.json");
+
+export interface TraderGroup {
+  id: string; // "group-…": what the trader keys the combined account's suggestions by
+  label: string;
+  accounts: string[]; // account ids, two or more
+}
+
+export function readTraderGroups(): TraderGroup[] {
+  try {
+    const doc = JSON.parse(fs.readFileSync(GROUPS_PATH, "utf8")) as { groups?: TraderGroup[] };
+    return (Array.isArray(doc?.groups) ? doc.groups : []).filter(
+      (g) => g && typeof g.id === "string" && typeof g.label === "string" && Array.isArray(g.accounts),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveTraderGroups(groups: TraderGroup[]): void {
+  fs.mkdirSync(path.dirname(GROUPS_PATH), { recursive: true });
+  const tmp = `${GROUPS_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ groups }, null, 2));
+  fs.renameSync(tmp, GROUPS_PATH);
+}
