@@ -420,7 +420,7 @@ export const CLIPS: Record<HedgeSetting, { n: number; how: string }> = {
   calm: { n: 3, how: "a third on each of three Fridays; extra any week VIX closes under 15" },
   uneasy: { n: 2, how: "two halves, 2–3 days apart" },
   // The Nov 30, 2026 release: any day under the skip line, where the Nov 10 one said "on down days, in small pieces".
-  stressed: { n: 2, how: "two halves 2–3 days apart, on any day the crisis spread is under its skip line (a green day is preferred: the same hedge costs less when the market is up); a third piece only on a 3%+ down day or a new low" },
+  stressed: { n: 2, how: "two halves 2–3 days apart, on any day the crisis spread is under its skip line (a green day is preferred: the same hedge costs less when the market is up); a third piece only on a 3%+ down day or a new low (QQQ, or SMH for the SMH spread, closing below its lowest close since the selloff began)" },
   crisis: { n: 1, how: "a floor put at most, while the other hedges are being sold" },
 };
 
@@ -1079,7 +1079,7 @@ export function hedgePlan(i: PlanInputs): HedgePlan {
     lines.push(priceLine({ sym: "SMH", layer: "main", key: "uneasy-smh", title: "SMH put spread", dte: [42, 56], when: "6–8 weeks out", long: [0.99, 0.99], short: 0.9, maxPct: 0.042, maxAbs: null, weight: w.SMH }, i, today));
     const tech = i.gap != null && i.gap >= 8 ? `the VXN − VIX gap is ${i.gap.toFixed(1)}, not under 8: the fear is in tech, where a VIX hedge may not pay` : null;
     lines.push(vixLine("uneasy-crash", "One far QQQ put and a VIX call spread", "the crash hedge, only while the VXN − VIX gap is under 8", 2.25, i.gap == null ? "check that the VXN − VIX gap is under 8" : tech));
-    notes.push("Never buy on a day VIX jumps 15% or more.");
+    notes.push("Never buy on a day VIX or VXN is up more than 15%.");
   } else if (i.setting === "stressed") {
     lines.push(priceLine({ sym: "QQQ", layer: "main", key: "stressed-qqq", title: "QQQ crisis spread", dte: [42, 70], when: "6–10 weeks out", long: [0.9, 0.9], short: 0.8, maxPct: 0.008, maxAbs: null, weight: w.QQQ }, i, today));
     lines.push(priceLine({ sym: "SMH", layer: "main", key: "stressed-smh", title: "SMH crisis spread", dte: [42, 70], when: "6–10 weeks out", long: [0.9, 0.9], short: 0.8, maxPct: 0.016, maxAbs: null, weight: w.SMH }, i, today));

@@ -171,7 +171,8 @@ function vixMonthlies(today: Date, n = 6): string[] {
 // ---------------------------------------------------------------------------
 interface SensaDeskFile {
   meta: { asOf: string; source: string };
-  chains: Record<string, { sym: string; price: number; puts: PutRow[] } | null>;
+  // prevClose: the trader reads a "new low" off closes, not off prices touched during the day.
+  chains: Record<string, { sym: string; price: number; prevClose: number | null; puts: PutRow[] } | null>;
   vx: { front: { sym: string; price: number; exp: string }; next: { sym: string; price: number; exp: string }; method: string } | null;
   vol: { vixChgPct?: number; vxnChgPct?: number } | null;
   levels: { vix: number | null; vxn: number | null };
@@ -197,7 +198,8 @@ async function build(mcp: SensaMcp): Promise<SensaDeskFile> {
       }
     }
     puts.sort((a, b) => a.dte - b.dte || a.strike - b.strike);
-    chains[sym] = spot != null && puts.length > 0 ? { sym, price: round2(spot), puts } : null;
+    const prev = num(quotes.get(sym)?.prevclose);
+    chains[sym] = spot != null && puts.length > 0 ? { sym, price: round2(spot), prevClose: prev != null && prev > 0 ? round2(prev) : null, puts } : null;
   }
 
   let vx: SensaDeskFile["vx"] = null;
