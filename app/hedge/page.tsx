@@ -46,6 +46,7 @@ import {
   type HedgeLot,
   type HedgeSetting,
   type LadderTone,
+  type ClipWait,
   type PlanLine,
 } from "@/lib/hedge-playbook";
 
@@ -205,7 +206,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   // (lib/hedge-daily.ts), so the two cannot disagree.
   const reading = await hedgeReading({ id, data, example, closedLongs: closedLongs.closed, closedSpreads: closedSpreads.closed, sim });
   const { desk, vix, vxn, vix3m, total, manualHigh, manualVx, recordedHigh, high, drawdown, vxFront, vxNext, curveFrom, dial, live, setting } = reading;
-  const { lots, spend, closedCounted, zone, exposure, flags, cover, budget, plan, jumped, toSell, toRoll, bookCost, bookValue } = reading;
+  const { lots, spend, closedCounted, zone, exposure, flags, cover, budget, plan, jumped, waits, toSell, toRoll, bookCost, bookValue } = reading;
   const sensaConnected = !example && sensaAuthStatus().connected;
   // Sensa data lost: the saved sign-in was refused (reconnect), or the last fetch failed for another reason.
   const sensaStatus = sensaConnected ? sensaDeskStatus() : null;
@@ -222,7 +223,10 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   const needs = sim ? [] : hedgeNeeds(reading, previousSetting);
   // The same reading as a short order list, in the shape the playbook's author sends each day.
   const brief = sim ? null : hedgeBrief(reading, previousSetting);
-  const buyNow = plan != null && budget != null && budget.room > 0 && !jumped && plan.lines.some((l) => l.quote != null && l.quote.ok && l.quote.contracts >= 1);
+  const priced = plan != null && budget != null && budget.room > 0 && !jumped ? plan.lines.filter((l) => l.quote != null && l.quote.ok && l.quote.contracts >= 1) : [];
+  const buyNow = priced.some((l) => !waits[l.sym]);
+  // A piece that is priced and affordable but held back: the fund's last piece went in too recently.
+  const heldBack = priced.map((l) => waits[l.sym]).find((w) => w != null) ?? null;
 
   const exposureParts: (DonutSlice & { note?: string })[] = [
     { label: "Shares", value: exposure.sharesPlain, color: "#3b82f6" },
@@ -274,7 +278,9 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
             ? "Priced. Nothing is bought on a day VIX or VXN jumps more than 15%."
             : buyNow
               ? `Priced, and a hedge is under its skip line with up to ${usd(budget.clip)} for this piece. Placing the order is yours.`
-              : `Priced. Up to ${usd(budget.clip)} for this piece, and nothing is under its skip line today.`,
+              : heldBack
+                ? `Priced. The last piece went in ${heldBack.last === reading.day ? "today" : `on ${day(heldBack.last)}`}, so the next one waits until ${day(heldBack.next)}.`
+                : `Priced. Up to ${usd(budget.clip)} for this piece, and nothing is under its skip line today.`,
       mine: buyNow,
     },
     {
@@ -559,7 +565,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
 
             <div className="mt-2 space-y-2">
               {plan.lines.map((l) => (
-                <PlanCard key={l.key} line={l} spot={l.sym === "VIX" ? null : desk.spots[l.sym]} canBuy={budget.room > 0 && !jumped} />
+                <PlanCard key={l.key} line={l} spot={l.sym === "VIX" ? null : desk.spots[l.sym]} canBuy={budget.room > 0 && !jumped} wait={waits[l.sym] ?? null} today={reading.day} />
               ))}
             </div>
             <Card className="mt-2 px-4 py-3">
@@ -1213,7 +1219,7 @@ function Meter({ label, used, cap, note }: { label: string; used: number; cap: n
   );
 }
 
-function PlanCard({ line, spot, canBuy }: { line: PlanLine; spot: number | null; canBuy: boolean }) {
+function PlanCard({ line, spot, canBuy, wait, today }: { line: PlanLine; spot: number | null; canBuy: boolean; wait: ClipWait | null; today: string }) {
   const q = line.quote;
   const layer = line.layer === "main" ? "Main hedge" : line.layer === "crash" ? "Crash hedge" : "Floor";
   return (
@@ -1263,6 +1269,10 @@ function PlanCard({ line, spot, canBuy }: { line: PlanLine; spot: number | null;
               </>
             ) : !canBuy ? (
               <span>Under the skip line, but nothing is being bought right now.</span>
+            ) : wait ? (
+              <span>
+                Under the skip line, but this fund&apos;s last piece went in {wait.last === today ? "today" : `on ${day(wait.last)}`}. The next one waits until {day(wait.next)}: a round goes in as pieces days apart.
+              </span>
             ) : q.contracts >= 1 ? (
               <span className="font-medium text-emerald-300">
                 Under the skip line: {q.contracts} contract{q.contracts === 1 ? "" : "s"} for {usd(q.cost)}.

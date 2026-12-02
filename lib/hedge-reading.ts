@@ -12,6 +12,7 @@ import { marketDay, type HedgeLogLine } from "./hedge-log";
 import {
   SETTING_LABEL,
   bookFlags,
+  clipWaits,
   exposureCeiling,
   hedgeBook,
   hedgeBudget,
@@ -23,6 +24,7 @@ import {
   rollTarget,
   rollWords,
   vxnZone,
+  type ClipWait,
   type HedgeSetting,
   type RollTarget,
 } from "./hedge-playbook";
@@ -75,6 +77,9 @@ export async function hedgeReading(i: HedgeReadingInput) {
   const budget = setting ? hedgeBudget(setting, total, lots, spend) : null;
   const plan = setting && budget ? hedgePlan({ setting, spots: desk.spots, chains: desk.chains, gap: dial.gap, vixFuture: vxFront, clip: budget.clip, today }) : null;
   const jumped = desk.volJump != null && desk.volJump >= 15;
+  // A fund whose newest hedge was bought too recently for the round's next piece.
+  const day = marketDay(today);
+  const waits: Record<string, ClipWait> = setting ? clipWaits(setting, lots, day) : {};
   const toSell = lots.filter((l) => l.action.tone === "sell").length;
   const toRoll = lots.filter((l) => l.action.tone === "roll").length;
   // The playbook's own book: a long-dated hedge is listed with the rest but is not paid for from this budget.
@@ -118,6 +123,8 @@ export async function hedgeReading(i: HedgeReadingInput) {
     budget,
     plan,
     jumped,
+    day,
+    waits,
     toSell,
     toRoll,
     bookCost,
@@ -169,7 +176,7 @@ export function hedgeNeeds(r: HedgeReading, previousSetting: string | null = nul
   if (r.plan && r.budget && r.budget.room > 0 && !r.jumped) {
     for (const line of r.plan.lines) {
       const q = line.quote;
-      if (!q || !q.ok || q.contracts < 1) continue;
+      if (!q || !q.ok || q.contracts < 1 || r.waits[line.sym]) continue;
       const strikes = q.shortStrike != null ? `${q.longStrike}/${q.shortStrike} put spread` : `${q.longStrike} put`;
       const expires = new Date(`${q.exp}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
       const skip = line.maxPrice != null ? ` That is under the $${line.maxPrice.toFixed(2)} skip line, so this piece is a buy.` : "";

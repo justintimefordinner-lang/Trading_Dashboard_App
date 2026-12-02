@@ -424,6 +424,46 @@ export const CLIPS: Record<HedgeSetting, { n: number; how: string }> = {
   crisis: { n: 1, how: "a floor put at most, while the other hedges are being sold" },
 };
 
+/** Days between two pieces of a round. Calm has none: it waits for the next Friday.
+ *  The trader keeps the same gaps (playbook.py). */
+export const CLIP_GAP_DAYS: Record<HedgeSetting, number | null> = { calm: null, uneasy: 3, stressed: 2, crisis: null };
+
+export interface ClipWait {
+  last: string; // the day the fund's newest hedge was bought
+  next: string; // the first day its next piece may go in
+}
+
+/** Funds whose next piece has to wait. A round goes in as pieces days apart, and the
+ *  page keeps no memory of an order: the purchase date of the newest hedge on a fund
+ *  is what says a piece has just gone in. Without this the same piece is offered
+ *  again minutes after it was bought, for as long as the quarter has budget left. */
+export function clipWaits(setting: HedgeSetting, lots: HedgeLot[], todayIso: string): Record<string, ClipWait> {
+  const out: Record<string, ClipWait> = {};
+  if (setting === "crisis") return out;
+  const last: Record<string, string> = {};
+  for (const l of lots) {
+    const opened = (l.openedAt ?? "").slice(0, 10);
+    if (l.layer === "long" || (l.type !== "put" && l.type !== "put-spread") || !/^\d{4}-\d{2}-\d{2}$/.test(opened)) continue;
+    const d = opened > todayIso ? todayIso : opened;
+    if (!last[l.sym] || d > last[l.sym]) last[l.sym] = d;
+  }
+  const gap = CLIP_GAP_DAYS[setting];
+  for (const [sym, d] of Object.entries(last)) {
+    const t = new Date(`${d}T00:00:00Z`);
+    if (gap == null) {
+      do {
+        t.setUTCDate(t.getUTCDate() + 1);
+      } while (t.getUTCDay() !== 5);
+    } else {
+      t.setUTCDate(t.getUTCDate() + gap);
+      while (t.getUTCDay() === 0 || t.getUTCDay() === 6) t.setUTCDate(t.getUTCDate() + 1);
+    }
+    const next = t.toISOString().slice(0, 10);
+    if (next > todayIso) out[sym] = { last: d, next };
+  }
+  return out;
+}
+
 /** A hedge the broker history shows closed this year. */
 export interface ClosedHedge {
   id: string;

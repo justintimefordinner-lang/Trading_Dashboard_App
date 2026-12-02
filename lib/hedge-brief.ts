@@ -28,6 +28,13 @@ const pc = (n: number) => `${Math.round(n * 100)}%`;
 const strike = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const isSetting = (s: string): s is HedgeSetting => s in SETTING_LABEL;
 
+/** "Fri, Dec 4" */
+function dayWeek(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return iso;
+  return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}
+
 function dayShort(iso: string): string {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
   if (!Number.isFinite(d.getTime())) return iso;
@@ -101,6 +108,7 @@ export function hedgeBrief(r: HedgeReading, previousSetting: string | null = nul
 
   // Buying: every plan line priced under its skip line, or the reason there is none.
   const buys: BriefOrder[] = [];
+  const held: string[] = []; // funds with a piece ready to buy that has to wait for the last one
   let overSkip = 0;
   let unpriced = 0;
   if (r.plan && r.budget) {
@@ -115,10 +123,21 @@ export function hedgeBrief(r: HedgeReading, previousSetting: string | null = nul
         continue;
       }
       if (r.budget.room <= 0 || r.jumped || q.contracts < 1) continue;
+      // The newest hedge on this fund is too recent: the page would otherwise offer the same piece again.
+      if (r.waits[line.sym]) {
+        if (!held.includes(line.sym)) held.push(line.sym);
+        continue;
+      }
       const strikes = q.shortStrike != null ? `${strike(q.longStrike)}/${strike(q.shortStrike)} put spread` : `${strike(q.longStrike)} put`;
       const skip = line.maxPrice != null ? `, under the ${px(line.maxPrice)} skip line` : "";
       buys.push({ verb: "BUY", text: `${q.contracts} × ${line.sym} ${dayShort(q.exp)} ${strikes}${q.contracts === 1 ? "" : "s"}, limit ${px(q.price)} debit (${money(q.cost)}${skip}). ${line.title}, one piece of this round.` });
     }
+  }
+  for (const sym of held) {
+    const w = r.waits[sym];
+    if (!w) continue;
+    const pace = r.setting === "calm" ? "Calm buys one third on each of three Fridays" : "the two halves of a round go in 2–3 days apart";
+    buys.push({ verb: "BUY", text: `nothing more on ${sym} before ${dayWeek(w.next)}. Its last piece went in ${w.last === r.day ? "today" : `on ${dayWeek(w.last)}`}, and ${pace}.` });
   }
   if (buys.length) orders.push(...buys);
   else {
