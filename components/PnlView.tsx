@@ -185,6 +185,7 @@ export function PnlView({ realized, open, after }: { realized: BucketInput[]; op
     if (isRealized) {
       params.set("range", tf.mode);
       params.set("months", String(tf.months));
+      params.set("until", String(tf.until));
     }
     return `${route}?${params.toString()}`;
   };
@@ -340,7 +341,7 @@ export function PnlView({ realized, open, after }: { realized: BucketInput[]; op
             const isOpen = stratOpen(b.key);
             const drill = strategyTickers[b.key] ?? { top: [], total: 0 };
             const allHref = route
-              ? `${route}?view=${isRealized ? "closed" : "open"}${isRealized ? `&range=${tf.mode}&months=${tf.months}` : ""}`
+              ? `${route}?view=${isRealized ? "closed" : "open"}${isRealized ? `&range=${tf.mode}&months=${tf.months}&until=${tf.until}` : ""}`
               : null;
             return (
               <div key={b.key}>

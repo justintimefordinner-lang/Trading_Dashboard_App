@@ -13,10 +13,10 @@ import { parseClosedWindow } from "@/lib/date-range";
 
 export const dynamic = "force-dynamic";
 
-export default async function StocksPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; symbol?: string }> }) {
+export default async function StocksPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; until?: string; symbol?: string }> }) {
   const feed = await appFeed(); // the data badge: next refresh, or Login needed / failed
-  const { view, range, months, symbol } = await searchParams;
-  const { mode: closedMode, months: closedMonths } = parseClosedWindow(range, months);
+  const { view, range, months, until, symbol } = await searchParams;
+  const { mode: closedMode, months: closedMonths, until: closedUntil } = parseClosedWindow(range, months, until);
   const snap = await getSnapshot();
   const { id, data } = await getSelectedAccount(snap);
   const sym = symbol?.toUpperCase();
@@ -38,7 +38,7 @@ export default async function StocksPage({ searchParams }: { searchParams: Promi
           right={<BackLink />}
         />
         <TickerBar tickers={tickers} active={sym} base="/stocks" />
-        <StocksView equities={equities} closed={closed} initialStatus={view === "closed" ? "closed" : "open"} statusFromUrl={view === "open" || view === "closed"} closedMode={closedMode} closedMonths={closedMonths} laddersNextAt={snap.meta.coveredCallsNextAt ?? undefined} coveredCalls={data.options.filter((o) => o.kind === "covered-call")} />
+        <StocksView equities={equities} closed={closed} initialStatus={view === "closed" ? "closed" : "open"} statusFromUrl={view === "open" || view === "closed"} closedMode={closedMode} closedMonths={closedMonths} closedUntil={closedUntil} laddersNextAt={snap.meta.coveredCallsNextAt ?? undefined} coveredCalls={data.options.filter((o) => o.kind === "covered-call")} />
 
         <Link href="/research?vehicle=Covered" className="mt-3 block active:opacity-80">
           <Card className="flex items-center justify-between px-4 py-3">

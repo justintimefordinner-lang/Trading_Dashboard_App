@@ -53,6 +53,7 @@ export function OptionsTypeView({
   statusFromUrl = false,
   closedMode,
   closedMonths,
+  closedUntil,
 }: {
   type: "csp" | "leap";
   open: OptionPosition[];
@@ -62,7 +63,7 @@ export function OptionsTypeView({
   initialStatus?: Status; // deep-link straight to Open or Closed
   statusFromUrl?: boolean; // true when ?view= set it — then it wins over persisted
   closedMode?: "all" | "ytd" | "months" | "week" | "today"; // carry the P&L time window in
-  closedMonths?: number;
+  closedMonths?: number; closedUntil?: number;
 }) {
   const [status, setStatus] = usePersistentState<Status>("options-status", initialStatus, statusFromUrl);
   const [cspFilter, setCspFilter] = useState<CspFilter | null>(initialCspFilter ?? null);
@@ -276,7 +277,7 @@ export function OptionsTypeView({
           </>
         )
       ) : (
-        <ClosedOptions csps={closedCsps} leaps={closedLeaps} initialType={type} lockType initialMode={closedMode} initialMonths={closedMonths} />
+        <ClosedOptions csps={closedCsps} leaps={closedLeaps} initialType={type} lockType initialMode={closedMode} initialMonths={closedMonths} initialUntil={closedUntil} />
       )}
 
       {/* Find new — jumps to the matching Research vehicle */}

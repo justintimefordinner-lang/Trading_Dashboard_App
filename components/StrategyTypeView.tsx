@@ -61,6 +61,7 @@ export function StrategyTypeView({
   statusFromUrl = false,
   closedMode,
   closedMonths,
+  closedUntil,
   costBasisBySymbol,
 }: {
   type: "covered" | "spread";
@@ -70,7 +71,7 @@ export function StrategyTypeView({
   initialStatus?: Status;
   statusFromUrl?: boolean; // true when ?view= set it — then it wins over persisted
   closedMode?: "all" | "ytd" | "months" | "week" | "today";
-  closedMonths?: number;
+  closedMonths?: number; closedUntil?: number;
   // Underlying average cost per share, keyed by uppercase symbol — supplied by
   // the covered-call page so a strike under the basis can carry a BC tag.
   costBasisBySymbol?: Record<string, number>;
@@ -194,7 +195,7 @@ export function StrategyTypeView({
           </>
         )
       ) : (
-        <ClosedStrategy kind={type} items={type === "covered" ? closedCovered : closedSpreads} initialMode={closedMode} initialMonths={closedMonths} />
+        <ClosedStrategy kind={type} items={type === "covered" ? closedCovered : closedSpreads} initialMode={closedMode} initialMonths={closedMonths} initialUntil={closedUntil} />
       )}
 
       {/* Find new — jumps to the matching Research vehicle */}

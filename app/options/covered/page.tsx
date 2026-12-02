@@ -14,9 +14,9 @@ export const dynamic = "force-dynamic";
 
 const isCovered = (o: OptionPosition) => o.kind === "covered-call";
 
-export default async function OptionsCoveredPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; symbol?: string }> }) {
-  const { view, range, months, symbol } = await searchParams;
-  const { mode: closedMode, months: closedMonths } = parseClosedWindow(range, months);
+export default async function OptionsCoveredPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; until?: string; symbol?: string }> }) {
+  const { view, range, months, until, symbol } = await searchParams;
+  const { mode: closedMode, months: closedMonths, until: closedUntil } = parseClosedWindow(range, months, until);
   const sym = symbol?.toUpperCase();
   const snap = await getSnapshot();
   const { id, data } = await getSelectedAccount(snap);
@@ -54,7 +54,7 @@ export default async function OptionsCoveredPage({ searchParams }: { searchParam
           initialStatus={view === "closed" ? "closed" : "open"}
           statusFromUrl={view === "open" || view === "closed"}
           closedMode={closedMode}
-          closedMonths={closedMonths}
+          closedMonths={closedMonths} closedUntil={closedUntil}
           costBasisBySymbol={costBasisBySymbol}
         />
       </ShowAmounts>

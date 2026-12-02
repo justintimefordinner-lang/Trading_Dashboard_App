@@ -9,8 +9,8 @@ import type { ReactNode } from "react";
 import { Stat } from "@/components/ui";
 import { Amt } from "@/components/privacy";
 import { fmtMoney, fmtPct, isCashSettledIndex } from "@/lib/calc";
-import { inRange, rangeSubLabel, type Range } from "@/lib/date-range";
-import { weekStart } from "@/components/TimeFilter";
+import { inRange, rangeSubLabel, type Range, windowRange } from "@/lib/date-range";
+import { TimeFilter } from "@/components/TimeFilter";
 import type { ClosedCSP, ClosedLeap } from "@/lib/types";
 
 type TypeKey = "all" | "csp" | "leap";
@@ -38,6 +38,7 @@ export function ClosedOptions({
   lockType = false,
   initialMode,
   initialMonths,
+  initialUntil,
 }: {
   csps: ClosedCSP[];
   leaps: ClosedLeap[];
@@ -47,6 +48,7 @@ export function ClosedOptions({
   lockType?: boolean;
   initialMode?: "all" | "ytd" | "months" | "week" | "today";
   initialMonths?: number;
+  initialUntil?: number;
 }) {
   // Time filter: a YTD button, a calendar-month slider, a Week button, or a Today button.
   type Mode = "all" | "ytd" | "months" | "week" | "today";
@@ -55,6 +57,8 @@ export function ClosedOptions({
   // slider is laid out right→left (1 mo on the right, 6 mo on the left) and fills
   // from the right, via `direction: rtl` on the input below.
   const [months, setMonths] = usePersistentState("closedopt-months", initialMonths ?? 1);
+  // Months back the window ends: 0 = through today. The slider's right-hand handle.
+  const [until, setUntil] = usePersistentState("closedopt-until", initialUntil ?? 0);
   const [type, setType] = usePersistentState<TypeKey>("closedopt-type", initialType);
   const [openId, setOpenId] = usePersistentState<string | null>("closedopt-openid", null);
   const [now] = useState(() => Date.now());
@@ -84,21 +88,7 @@ export function ClosedOptions({
     }
   };
 
-  const r = useMemo<Range>(() => {
-    const d = new Date(now);
-    const ymd = (x: Date) =>
-      `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
-    if (mode === "all") return { start: null, end: null };
-    if (mode === "ytd") return { start: ymd(new Date(d.getFullYear(), 0, 1)), end: null };
-    if (mode === "today") {
-      const t = ymd(d);
-      return { start: t, end: t };
-    }
-    if (mode === "week") return { start: ymd(weekStart(d)), end: null };
-    // N *calendar* months including the current one: 1 = month-to-date,
-    // 2 = all of last month + MTD, … 6 = 1st of the month five months back → now.
-    return { start: ymd(new Date(d.getFullYear(), d.getMonth() - (months - 1), 1)), end: null };
-  }, [mode, months, now]);
+  const r = useMemo<Range>(() => windowRange(mode, months, until, now), [mode, months, until, now]);
 
   const items = useMemo<Item[]>(() => {
     const all: Item[] = [
@@ -180,62 +170,9 @@ export function ClosedOptions({
         </div>
       )}
 
-      {/* Time filter: YTD · 6→1 month slider · Today */}
-      <div className="mt-4 flex items-center gap-2">
-        <button
-          onClick={() => setMode("all")}
-          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition-colors ${
-            mode === "all" ? "bg-surface-2 text-text ring-border" : "bg-surface text-muted ring-border active:bg-surface-2/50"
-          }`}
-        >
-          All
-        </button>
-        <button
-          onClick={() => setMode("ytd")}
-          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition-colors ${
-            mode === "ytd" ? "bg-surface-2 text-text ring-border" : "bg-surface text-muted ring-border active:bg-surface-2/50"
-          }`}
-        >
-          YTD
-        </button>
-        <div className={`flex-1 rounded-lg px-3 py-1 ring-1 ring-inset ${mode === "months" ? "bg-surface-2/40 ring-border" : "bg-surface ring-border"}`}>
-          <div className="flex items-center justify-between text-[10px] text-muted">
-            <span>6 mo</span>
-            <span className={`font-semibold ${mode === "months" ? "text-text" : "text-muted"}`}>Last {months} mo</span>
-            <span>1 mo</span>
-          </div>
-          <input
-            type="range"
-            min={1}
-            max={6}
-            step={1}
-            value={months}
-            onChange={(e) => {
-              setMonths(Number(e.target.value));
-              setMode("months");
-            }}
-            style={{ direction: "rtl" }}
-            className="mt-0.5 w-full accent-sky-400"
-            aria-label="Months of closed trades to show"
-          />
-        </div>
-        <button
-          onClick={() => setMode("week")}
-          title="This week, Monday to today"
-          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition-colors ${
-            mode === "week" ? "bg-surface-2 text-text ring-border" : "bg-surface text-muted ring-border active:bg-surface-2/50"
-          }`}
-        >
-          Week
-        </button>
-        <button
-          onClick={() => setMode("today")}
-          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset transition-colors ${
-            mode === "today" ? "bg-surface-2 text-text ring-border" : "bg-surface text-muted ring-border active:bg-surface-2/50"
-          }`}
-        >
-          Today
-        </button>
+      {/* Time filter: All · YTD · month slider · Last month over Week / Today */}
+      <div className="mt-4">
+        <TimeFilter state={{ mode, setMode, months, setMonths, until, setUntil, now }} />
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2">

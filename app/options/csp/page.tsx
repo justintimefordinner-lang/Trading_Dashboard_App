@@ -24,11 +24,11 @@ function toCspFilter(v: string | undefined): CspFilter | undefined {
 export default async function OptionsCspPage({
   searchParams,
 }: {
-  searchParams: Promise<{ filter?: string; view?: string; range?: string; months?: string; symbol?: string }>;
+  searchParams: Promise<{ filter?: string; view?: string; range?: string; months?: string; until?: string; symbol?: string }>;
 }) {
   const feed = await appFeed(); // the data badge: next refresh, or Login needed / failed
-  const { filter, view, range, months, symbol } = await searchParams;
-  const { mode: closedMode, months: closedMonths } = parseClosedWindow(range, months);
+  const { filter, view, range, months, until, symbol } = await searchParams;
+  const { mode: closedMode, months: closedMonths, until: closedUntil } = parseClosedWindow(range, months, until);
   const snap = await getSnapshot();
   const { id, data } = await getSelectedAccount(snap);
   const earnings = getEarnings(snap.meta.source === "example");
@@ -65,7 +65,7 @@ export default async function OptionsCspPage({
           initialStatus={view === "closed" ? "closed" : "open"}
           statusFromUrl={view === "open" || view === "closed"}
           closedMode={closedMode}
-          closedMonths={closedMonths}
+          closedMonths={closedMonths} closedUntil={closedUntil}
         />
       </ShowAmounts>
     </main>

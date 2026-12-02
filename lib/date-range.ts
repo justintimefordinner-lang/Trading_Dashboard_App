@@ -68,15 +68,60 @@ export function rangeSubLabel(r: Range): string {
 // The time-window modes used by the closed lists and the P&L card's TimeFilter.
 export type ClosedMode = "all" | "ytd" | "months" | "week" | "today";
 
+/** How many calendar months the month slider reaches back, the current one included. */
+export const SPAN_MONTHS = 6;
+
+/** Monday of the week `d` falls in, as a local calendar date. */
+export function weekStart(d: Date): Date {
+  const back = (d.getDay() + 6) % 7; // Mon=0 … Sun=6
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back);
+}
+
+/** `until` held inside the window `months` opens: 0 (through today) … months − 1. */
+export function clampUntil(months: number, until: number): number {
+  return Math.min(Math.max(0, Math.round(until) || 0), Math.max(0, months - 1));
+}
+
+/**
+ * The date range a time filter stands for. In "months" mode the window runs from
+ * the 1st of the month `months − 1` back (1 = this month) to the last day of the
+ * month `until` back, or to today when `until` is 0. So months 2 / until 1 is all
+ * of last month and nothing of this one.
+ */
+export function windowRange(mode: ClosedMode, months: number, until: number, now: number): Range {
+  const d = new Date(now);
+  const y = d.getFullYear();
+  const mo = d.getMonth();
+  if (mode === "all") return { start: null, end: null };
+  if (mode === "ytd") return { start: ymd(new Date(y, 0, 1)), end: null };
+  if (mode === "today") {
+    const t = ymd(d);
+    return { start: t, end: t };
+  }
+  if (mode === "week") return { start: ymd(weekStart(d)), end: null }; // Monday → today
+  const span = Math.min(SPAN_MONTHS, Math.max(1, Math.round(months) || 1));
+  const to = clampUntil(span, until);
+  return {
+    start: ymd(new Date(y, mo - (span - 1), 1)),
+    end: to > 0 ? ymd(new Date(y, mo - to + 1, 0)) : null, // day 0 = last day of the month before
+  };
+}
+
 /**
  * Parse a closed-view time window out of URL search params so the P&L card's
  * selection can be carried into a strategy's closed page. Returns undefined
  * parts when absent/invalid, letting the component fall back to its defaults.
  */
-export function parseClosedWindow(range?: string, months?: string): { mode?: ClosedMode; months?: number } {
+export function parseClosedWindow(
+  range?: string,
+  months?: string,
+  until?: string,
+): { mode?: ClosedMode; months?: number; until?: number } {
   const mode = (["all", "ytd", "months", "week", "today"] as const).includes(range as ClosedMode)
     ? (range as ClosedMode)
     : undefined;
-  const m = months != null ? Math.min(6, Math.max(1, Number.parseInt(months, 10) || 1)) : undefined;
-  return { mode, months: m };
+  const m = months != null ? Math.min(SPAN_MONTHS, Math.max(1, Number.parseInt(months, 10) || 1)) : undefined;
+  // A link that names a window but no end means "through today", not "whatever was last used".
+  const u = until != null ? clampUntil(m ?? SPAN_MONTHS, Number.parseInt(until, 10) || 0) : mode || m != null ? 0 : undefined;
+  return { mode, months: m, until: u };
 }
