@@ -66,7 +66,8 @@ export async function hedgeReading(i: HedgeReadingInput) {
   const dial = readDial({ vxn, vix, vxFront, vxNext, vix3m, drawdown });
   const live = dial.setting;
   const setting = sim ?? live;
-  const lots = hedgeBook(data, vix, today);
+  // The closed trades tell the book what has already been sold of a hedge still open.
+  const lots = hedgeBook(data, vix, today, { longs: i.closedLongs, spreads: i.closedSpreads });
   // Closed index-put trades the user has marked as trades, not hedges.
   const spend = hedgeSpend(lots, i.closedLongs, i.closedSpreads, today, new Set(settings.notHedges?.[id] ?? []));
   const closedCounted = spend.closed.filter((h) => h.counted);

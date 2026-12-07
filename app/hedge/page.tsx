@@ -1298,6 +1298,7 @@ function LotRow({ lot, roll }: { lot: HedgeLot; roll: string | null }) {
           </div>
           <div className="text-[11px] text-muted">
             {day(lot.expiration)} · {lot.dte} day{lot.dte === 1 ? "" : "s"}
+            {lot.sold > 0 && ` · ${lot.sold} of the ${lot.qty + lot.sold} bought already sold`}
           </div>
         </div>
         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${LADDER_TONE[lot.action.tone]}`}>{lot.action.text}</span>

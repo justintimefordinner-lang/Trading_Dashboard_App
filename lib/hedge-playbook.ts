@@ -202,6 +202,7 @@ export interface HedgeLot {
   sym: string;
   label: string; // "QQQ 670 put", "SMH 610/580 put spread"
   qty: number;
+  sold: number; // contracts of this same hedge already sold since it was bought: see soldAlready
   expiration: string;
   dte: number;
   cost: number; // premium paid, $
@@ -292,8 +293,61 @@ function pairLegs(legs: OptionPosition[]): { pairs: LegPair[]; loose: OptionPosi
   return { pairs, loose };
 }
 
-function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: number | null, today: Date): HedgeLot["action"] {
+/** The closed trades the hedge book reads to see what has already been sold. */
+export interface ClosedTrades {
+  longs: ClosedLeap[];
+  spreads: ClosedSpread[];
+}
+
+const sameStrike = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
+/** Contracts of an open hedge that have already been sold: closed trades in the same
+ *  contract (fund, expiry, strikes) since the hedge was bought. The page keeps no memory
+ *  of an order, so without this a part-sale rung that has been acted on is asked for
+ *  again on what is left: sell half of 7, then half of the 4 that remain. */
+function soldAlready(r: RawLot, closed: ClosedTrades | undefined): number {
+  if (!closed) return 0;
+  const opened = (r.long.openedAt ?? r.short?.openedAt ?? "").slice(0, 10);
+  const mine = (c: { symbol: string; optionType: "call" | "put"; expiration: string; closedAt: string }) =>
+    hedgeSym(c.symbol) === r.sym &&
+    c.optionType === r.long.optionType &&
+    (c.expiration ?? "").slice(0, 10) === r.long.expiration.slice(0, 10) &&
+    (!opened || (c.closedAt ?? "").slice(0, 10) >= opened);
+  const short = r.short;
+  if (short) {
+    return closed.spreads
+      .filter((c) => !c.isCredit && mine(c) && sameStrike(c.longStrike, r.long.strike) && sameStrike(c.shortStrike, short.strike))
+      .reduce((s, c) => s + c.contracts, 0);
+  }
+  return closed.longs.filter((c) => mine(c) && sameStrike(c.strike, r.long.strike)).reduce((s, c) => s + c.contracts, 0);
+}
+
+/** Contracts a part-sale rung still asks for. `share` is of the hedge as it was bought
+ *  (what is held plus what has been sold), so a rung already acted on is not asked for
+ *  twice. Half rounds up (4 of 7) and counts as done one contract short of that (3 of
+ *  7), since an odd lot has no exact half. The 30% rungs round down, so the emergency
+ *  clip is never cut into. */
+export function rungLeft(qty: number, sold: number, share: number): number {
+  if (share >= 1) return qty;
+  const bought = qty + sold;
+  if (share === 0.5) {
+    if (sold > 0 && sold >= Math.floor(bought / 2)) return 0;
+    return Math.max(0, Math.min(qty, Math.ceil(bought / 2) - sold));
+  }
+  return Math.max(0, Math.min(qty, Math.floor(bought * share + 1e-9) - sold));
+}
+
+/** A part-sale rung that has been acted on in full. */
+export const rungDone = (qty: number, sold: number, share: number) => sold > 0 && rungLeft(qty, sold, share) === 0;
+
+const tally = (sold: number, bought: number) => `${sold} of the ${bought} bought`;
+
+function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: number | null, today: Date, sold = 0): HedgeLot["action"] {
   const multiple = cost > 0 ? value / cost : null;
+  const bought = raw.qty + sold;
+  // Part of it sold, but not yet all a rung asks for: say so beside the order.
+  const part = sold > 0 ? ` ${tally(sold, bought)} ${sold === 1 ? "is" : "are"} already sold.` : "";
+  const halfDone = rungDone(raw.qty, sold, 0.5);
   const vix40 = vix != null && vix >= 40;
   // "Paying" means worth at least what it cost, the same test the backtest uses.
   const paying = cost > 0 && value >= cost;
@@ -306,8 +360,9 @@ function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: numb
     const width = raw.short ? Math.abs(raw.long.strike - raw.short.strike) * 100 * raw.qty : 0;
     if (vix40) return { tone: "sell", text: "Sell all of it", why: "VIX is at 40 or above. That rule fires whether or not the market has stopped falling." };
     if (width > 0 && value >= 0.8 * width) return { tone: "sell", text: "Sell all of it", why: `It is worth ${Math.round((value / width) * 100)}% of the most it can pay; the last fifth is not worth the wait.` };
-    if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost. Sell the rest at 80% of its width or VIX 40.` };
+    if (multiple != null && multiple >= 2 && !halfDone) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost.${part} Sell the rest at 80% of its width or VIX 40.` };
     if (dte <= 10) return nearExpiry();
+    if (halfDone) return { tone: "hold", text: "Hold", why: `Half is already sold (${tally(sold, bought)}). Sell the rest at 80% of its width or VIX 40.` };
     return { tone: "hold", text: "Hold", why: "Sell half at 2× cost; sell all at 80% of its width or VIX 40." };
   }
   if (raw.type === "put" && tenorOf(raw.long, today) >= LONG_DATED_DAYS) {
@@ -325,25 +380,32 @@ function ladder(raw: RawLot, cost: number, value: number, dte: number, vix: numb
       return { tone: "hold", text: "Hold to expiry", why: "A 1–2 week floor put. It covers the days the other hedges are being sold and is left to run out." };
     }
     if (vix40) return { tone: "sell", text: "The last 40% can go", why: "VIX has reached 40, so the emergency clip is free to sell. From here the exact exit is a judgment call." };
-    if (multiple != null && multiple >= 4) return { tone: "sell", text: "Sell down to the last 40%", why: `It is worth ${fmtX(multiple)} what it cost: 30% goes at 2× and another 30% at 4×. The last 40% waits for VIX 40.` };
-    if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell 30%", why: `It is worth ${fmtX(multiple)} what it cost. Another 30% goes at 4×; the last 40% waits for VIX 40.` };
+    // With nothing sold yet the rung shows even on a lot too small to split; the brief says so.
+    const firstDone = rungDone(raw.qty, sold, 0.3);
+    const bothDone = rungDone(raw.qty, sold, 0.6);
+    if (multiple != null && multiple >= 4 && !bothDone) return { tone: "sell", text: "Sell down to the last 40%", why: `It is worth ${fmtX(multiple)} what it cost: 30% goes at 2× and another 30% at 4×.${part} The last 40% waits for VIX 40.` };
+    if (multiple != null && multiple >= 2 && multiple < 4 && !firstDone) return { tone: "sell", text: "Sell 30%", why: `It is worth ${fmtX(multiple)} what it cost.${part} Another 30% goes at 4×; the last 40% waits for VIX 40.` };
     if (dte <= 10 && !paying) return nearExpiry();
     if (dte <= 30) return { tone: "roll", text: "Roll it", why: `${dayWord(dte)} to expiry and VIX has not reached 40: roll to a similar put further out.` };
+    if (bothDone) return { tone: "hold", text: "Hold", why: `The 2× and 4× sales are done (${tally(sold, bought)} sold). The last 40% waits for VIX 40, or is rolled at 30 days to expiry.` };
+    if (firstDone) return { tone: "hold", text: "Hold", why: `The first 30% is already sold (${tally(sold, bought)}). Another 30% goes at 4× cost; the last 40% waits for VIX 40, or is rolled at 30 days to expiry.` };
     return { tone: "hold", text: "Hold", why: "Sell 30% at 2× cost and 30% at 4×; the last 40% waits for VIX 40, or is rolled at 30 days to expiry." };
   }
   // VIX call spread, or a lone VIX call run on the same rules.
   const outBy = fridayBefore(raw.long.expiration);
   if (vix40) return { tone: "sell", text: "Sell all of it", why: "VIX is at 40 or above." };
   if (today.toISOString().slice(0, 10) >= outBy) return { tone: "sell", text: "Close it now", why: `VIX options are always closed by the Friday before they settle (${outBy}).` };
-  if (multiple != null && multiple >= 2) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost. Sell all at VIX 40; out by ${outBy} either way.` };
+  if (multiple != null && multiple >= 2 && !halfDone) return { tone: "sell", text: "Sell half", why: `It is worth ${fmtX(multiple)} what it cost.${part} Sell all at VIX 40; out by ${outBy} either way.` };
+  if (halfDone) return { tone: "hold", text: "Hold", why: `Half is already sold (${tally(sold, bought)}). Sell the rest at VIX 40; out by ${outBy}, the Friday before it settles.` };
   return { tone: "hold", text: "Hold", why: `Sell half at 2× cost; sell all at VIX 40; out by ${outBy}, the Friday before it settles.` };
 }
 
 const strikeStr = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 /** Every index-put, put-spread and VIX-call hedge in the account, each with the
- *  rung of the cash-in ladder it is on today. */
-export function hedgeBook(data: AccountData, vix: number | null, today: Date = new Date()): HedgeLot[] {
+ *  rung of the cash-in ladder it is on today. `closed` is the account's closed-trade
+ *  history: with it, what has already been sold of a hedge counts toward its rungs. */
+export function hedgeBook(data: AccountData, vix: number | null, today: Date = new Date(), closed?: ClosedTrades): HedgeLot[] {
   const raws: RawLot[] = [];
   const opts = data.options.filter((o) => hedgeSym(o.symbol) != null);
 
@@ -378,12 +440,14 @@ export function hedgeBook(data: AccountData, vix: number | null, today: Date = n
     const dte = daysTo(r.long.expiration, today);
     const width = r.short ? Math.abs(r.long.strike - r.short.strike) : null;
     const kindWord = r.type === "put" ? "put" : r.type === "put-spread" ? "put spread" : r.type === "vix-call-spread" ? "call spread" : "call";
+    const sold = soldAlready(r, closed);
     return {
       id: r.long.id,
       type: r.type,
       sym: r.sym,
       label: `${r.sym} ${strikeStr(r.long.strike)}${r.short ? `/${strikeStr(r.short.strike)}` : ""} ${kindWord}`,
       qty: r.qty,
+      sold,
       expiration: r.long.expiration,
       dte,
       cost,
@@ -395,7 +459,7 @@ export function hedgeBook(data: AccountData, vix: number | null, today: Date = n
       shortStrike: r.short ? r.short.strike : null,
       spot: r.type === "put" || r.type === "put-spread" ? (r.long.underlyingPrice ?? null) : null,
       openedAt: r.long.openedAt ?? (r.short ? (r.short.openedAt ?? null) : null),
-      action: ladder(r, cost, value, dte, vix, today),
+      action: ladder(r, cost, value, dte, vix, today, sold),
       ...(r.type === "put" && tenorOf(r.long, today) >= LONG_DATED_DAYS ? { layer: "long" as const } : {}),
     };
   });
@@ -769,11 +833,15 @@ export function bookFlags(allLots: HedgeLot[], totalValue: number, high: number)
   const worth = lots.reduce((s, l) => s + l.value, 0);
   const profit = `Unrealized profit on your open hedges is ${usd(gain)}: they cost ${usd(paid)} and are worth ${usd(worth)} today.`;
   const spreads = lots.filter((l) => l.type === "put-spread");
-  if (gain >= 0.025 * totalValue && spreads.length) {
+  // A spread whose half is already sold has nothing more to give to this rule.
+  const due = spreads.map((l) => ({ l, n: rungLeft(l.qty, l.sold, 0.5) })).filter((d) => d.n > 0);
+  if (gain >= 0.025 * totalValue && due.length) {
     // Say how much, and which spreads, so the rule reads as an instruction and not a riddle.
-    const halves = spreads.map((l) => `${Math.ceil(l.qty / 2)} of ${l.qty} ${l.label}${l.qty === 1 ? "" : "s"}`).join("; ");
+    const halves = due.map(({ l, n }) => `${n} of ${l.qty} ${l.label}${l.qty === 1 ? "" : "s"}`).join("; ");
+    const done = spreads.length - due.length;
+    const left = done ? ` ${done === 1 ? "One spread has" : `${done} spreads have`} already had half sold and ${done === 1 ? "is" : "are"} left as ${done === 1 ? "it is" : "they are"}.` : "";
     flags.push(
-      `${profit} That is ${share(gain / totalValue)} of the ${usd(totalValue)} account. At 2.5% or more the playbook takes some of that profit: sell half of every put spread, including any that has not doubled on its own. That is ${halves}. A spread already marked "Sell all of it" follows that instead.`,
+      `${profit} That is ${share(gain / totalValue)} of the ${usd(totalValue)} account. At 2.5% or more the playbook takes some of that profit: sell half of every put spread, including any that has not doubled on its own. That is ${halves}.${left} A spread already marked "Sell all of it" follows that instead.`,
     );
   }
   const loss = high - totalValue;

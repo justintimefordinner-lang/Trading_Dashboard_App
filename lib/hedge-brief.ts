@@ -6,7 +6,7 @@
 // every order here is a rung the cash-in ladder already put the hedge on, or a
 // plan line already priced under its skip line. Nothing is placed.
 import type { HedgeReading } from "./hedge-reading";
-import { CRASH_FALL, SETTING_LABEL, rollWords, type HedgeLot, type HedgeSetting, type RollTarget } from "./hedge-playbook";
+import { CRASH_FALL, SETTING_LABEL, rollWords, rungDone, rungLeft, type HedgeLot, type HedgeSetting, type RollTarget } from "./hedge-playbook";
 
 export type BriefVerb = "SELL" | "ROLL" | "LEAVE" | "HOLD" | "BUY";
 export interface BriefOrder {
@@ -67,8 +67,8 @@ function lotOrder(l: HedgeLot, roll: RollTarget | undefined): BriefOrder {
 
   if (tone === "sell") {
     const share = SELL_SHARE[text];
-    // Half rounds up (4 of 7); the 30% rungs round down, so the emergency clip is never cut into.
-    const n = share == null ? null : share === 1 ? l.qty : share === 0.5 ? Math.ceil(l.qty * share) : Math.floor(l.qty * share + 1e-9);
+    // Counted against the hedge as it was bought, less what has been sold since (rungLeft).
+    const n = share == null ? null : rungLeft(l.qty, l.sold, share);
     if (n === 0) {
       return { verb: "HOLD", text: `${l.qty} × ${what(l, l.qty)} at about ${px(each)} (${times}). The "${text}" rung has fired, but ${l.qty === 1 ? "one contract" : `${l.qty} contracts`} cannot be split that finely: selling or holding is your call.` };
     }
@@ -80,11 +80,18 @@ function lotOrder(l: HedgeLot, roll: RollTarget | undefined): BriefOrder {
   if (tone === "expire") return { verb: "LEAVE", text: `${l.qty} × ${what(l, l.qty)} to run out: no order. It is worth about ${px(each)} (${times}). ${why}` };
 
   // Hold: say where the next line is, in dollars.
+  // A long-dated hedge has its own exits, and a rung already sold is not a line any more:
+  // both keep the ladder's own words.
   let line = why;
-  if (text !== "Hold to expiry" && costEach > 0) {
+  const vixHedge = l.type === "vix-call" || l.type === "vix-call-spread";
+  const halfSold = l.type !== "put" && rungDone(l.qty, l.sold, 0.5);
+  const partSold = l.type === "put" && rungDone(l.qty, l.sold, 0.3);
+  if (halfSold && l.type === "put-spread" && l.width != null) {
+    line = `Half is already sold (${l.sold} of the ${l.qty + l.sold} bought). The line for the rest is ${px(0.8 * l.width)} (80% of its width), or VIX at 40.`;
+  } else if (text !== "Hold to expiry" && costEach > 0 && l.layer !== "long" && !halfSold && !partSold) {
     const marks = [`${px(2 * costEach)} (2× cost)`];
     if (l.type === "put-spread" && l.width != null) marks.push(`${px(0.8 * l.width)} (80% of its width)`);
-    line = l.type === "vix-call" || l.type === "vix-call-spread" ? `The line is ${marks[0]}. ${why}` : `The line is ${marks.join(", or ")}, or VIX at 40.`;
+    line = vixHedge ? `The line is ${marks[0]}. ${why}` : `The line is ${marks.join(", or ")}, or VIX at 40.`;
   }
   return { verb: "HOLD", text: `${l.qty} × ${what(l, l.qty)} at about ${px(each)} (${times}). ${line}` };
 }
