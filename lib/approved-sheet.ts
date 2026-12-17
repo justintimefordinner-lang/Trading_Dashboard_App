@@ -99,7 +99,8 @@ export function tickersFromCsv(text: string): string[] {
   return out;
 }
 
-export async function fetchSheetTickers(url: string): Promise<string[]> {
+/** The sheet's CSV export text. Throws a user-facing message on failure. */
+export async function fetchSheetCsv(url: string): Promise<string> {
   const csvUrl = exportUrl(url);
   if (!csvUrl) throw new Error("Paste a Google Sheets link (docs.google.com/spreadsheets/…)");
   const res = await fetch(csvUrl, { cache: "no-store", redirect: "follow", signal: AbortSignal.timeout(15_000) });
@@ -107,7 +108,119 @@ export async function fetchSheetTickers(url: string): Promise<string[]> {
   if (!res.ok || !type.includes("text/csv")) {
     throw new Error("Couldn't read the sheet — set sharing to “Anyone with the link can view”");
   }
-  const tickers = tickersFromCsv(await res.text());
+  return res.text();
+}
+
+export async function fetchSheetTickers(url: string): Promise<string[]> {
+  return (await fetchSheet(url)).tickers;
+}
+
+/** Tickers plus any basket / risk tags, from one read of the sheet. */
+export async function fetchSheet(url: string): Promise<{ tickers: string[]; tags: SheetTags }> {
+  const text = await fetchSheetCsv(url);
+  const tickers = tickersFromCsv(text);
   if (tickers.length === 0) throw new Error("The sheet's Ticker column is empty");
-  return tickers;
+  return { tickers, tags: tagsFromCsv(text) };
+}
+
+// ---- Allocation tags (Risk tab) --------------------------------------------
+// The same sheet can carry an "AI Bottlenecks Basket" column and a "Risk Level"
+// column next to the tickers. When it does, the sync keeps them (with the company
+// name) so the Risk tab's allocation section can group holdings the way the sheet
+// does. A sheet without those columns still syncs; it just yields no tags.
+
+export interface TickerTag {
+  basket?: string;
+  risk?: string; // "Low" | "Medium" | "High"
+  name?: string;
+}
+
+export interface SheetTags {
+  asof?: string | null; // the sheet's own "Data as of …" date, when it states one
+  tickers: Record<string, TickerTag>;
+}
+
+const RISK_WORDS: Record<string, string> = { low: "Low", medium: "Medium", med: "Medium", high: "High" };
+
+/** Basket / risk / name per ticker, read from the header row that holds "Ticker". */
+export function tagsFromCsv(text: string): SheetTags {
+  const rows = parseCsv(text);
+  let asof: string | null = null;
+  let tick = -1;
+  let basket = -1;
+  let risk = -1;
+  let name = -1;
+  const tickers: Record<string, TickerTag> = {};
+  for (const r of rows) {
+    if (tick < 0) {
+      const m = r.join(" ").match(/as of\s+([A-Z][a-z]{2,8}\.?\s+\d{1,2},\s+\d{4})/i);
+      if (m && !asof) asof = m[1];
+      tick = r.findIndex((c) => /^(ticker|symbol)s?$/i.test(c.trim()));
+      if (tick >= 0) {
+        basket = r.findIndex((c) => /basket/i.test(c));
+        risk = r.findIndex((c) => /^risk(\s*level)?$/i.test(c.trim()));
+        name = r.findIndex((c) => /^(company|name|company name)$/i.test(c.trim()));
+      }
+      continue;
+    }
+    const sym = normalizeSymbol(r[tick] ?? "");
+    if (!sym || tickers[sym]) continue;
+    const tag: TickerTag = {};
+    const b = basket >= 0 ? (r[basket] ?? "").replace(/\s+/g, " ").trim() : "";
+    if (b) tag.basket = b;
+    const rk = risk >= 0 ? RISK_WORDS[(r[risk] ?? "").trim().toLowerCase()] : undefined;
+    if (rk) tag.risk = rk;
+    const n = name >= 0 ? (r[name] ?? "").trim() : "";
+    if (n) tag.name = n;
+    if (tag.basket || tag.risk || tag.name) tickers[sym] = tag;
+  }
+  return { asof, tickers };
+}
+
+export const TAGS_PATH = path.join(process.cwd(), "data", "allocation-tags.json");
+
+export interface TagsFile extends SheetTags {
+  syncedAt?: string;
+  /** Hand corrections, ticker → partial tag. Applied over the sheet's tags. */
+  overrides?: Record<string, TickerTag>;
+}
+
+export function readTagsFile(): TagsFile | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(TAGS_PATH, "utf8")) as TagsFile;
+    return parsed && typeof parsed.tickers === "object" && parsed.tickers ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Save freshly synced tags, keeping any hand overrides already in the file. */
+export function saveSheetTags(tags: SheetTags): void {
+  const prev = readTagsFile();
+  const out: TagsFile = { asof: tags.asof ?? null, syncedAt: new Date().toISOString(), tickers: tags.tickers };
+  if (prev?.overrides && Object.keys(prev.overrides).length) out.overrides = prev.overrides;
+  fs.mkdirSync(path.dirname(TAGS_PATH), { recursive: true });
+  fs.writeFileSync(TAGS_PATH, JSON.stringify(out, null, 2), "utf8");
+}
+
+const TAGS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Tags for the Risk tab. If a sheet is linked and the saved tags are missing or
+ * over a day old, re-read the sheet first (so the tags show up without a manual
+ * re-sync after this feature lands). Any failure keeps whatever was saved.
+ */
+export async function getAllocationTags(): Promise<TagsFile | null> {
+  const saved = readTagsFile();
+  const src = getSheetSource();
+  const age = saved?.syncedAt ? Date.now() - Date.parse(saved.syncedAt) : Infinity;
+  if (src && !(age < TAGS_MAX_AGE_MS)) {
+    try {
+      saveSheetTags(tagsFromCsv(await fetchSheetCsv(src.url)));
+      return readTagsFile();
+    } catch {
+      // offline or sheet unshared — fall back to the saved copy
+    }
+  }
+  return saved;
 }
