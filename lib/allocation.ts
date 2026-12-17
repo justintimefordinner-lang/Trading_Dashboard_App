@@ -9,7 +9,9 @@
 //     per ticker. A toggle leaves them out, which hands that cash back to free cash.
 //   - Crash hedges (long puts and debit put spreads on QQQ / SMH / SPY) at market
 //     value, as their own "Crash hedges" line and risk slice.
-//   - Covered calls, credit spreads and any other options are left out.
+//   - Covered calls add no value (the shares are already counted); those shares
+//     are labelled "covered" and flagged when a call's strike is below cost basis.
+//   - Credit spreads and any other options are left out.
 //   - Free cash = total cash - put set-aside.
 //   - Risk Low / Medium / High from the approved-stocks sheet; leveraged ETFs and
 //     LEAPS calls are High; cash-secured puts take the stock's level; hedges are "Hedge".
@@ -17,7 +19,7 @@
 // Pure — no fs, no React — so the server builds the lines and the client
 // re-summarizes them when a toggle flips.
 import type { Snapshot } from "./types";
-import { cryptoValue, cspCollateral, equityValue, isCashEquivalent, isCashSettledIndex, optionNetValue } from "./calc";
+import { cryptoValue, cspCollateral, equityValue, isCashEquivalent, isCashSettledIndex, optionNetValue, strikeBelowCost } from "./calc";
 
 export type RiskLevel = "Low" | "Medium" | "High" | "Hedge" | "Untagged";
 export type LineType = "Shares" | "LEAPS call" | "Cash-secured put" | "Crash hedge" | "Crypto";
@@ -36,6 +38,8 @@ export interface AllocLine {
   risk: RiskLevel;
   aiInfra: boolean;
   value: number;
+  covered?: boolean; // shares with a covered call written against them
+  ccBelowCost?: boolean; // a covered call's strike sits below the shares' cost basis
 }
 
 export interface AllocationData {
@@ -95,16 +99,18 @@ function resolveTag(sym: string, tags: Record<string, AllocTag>): { basket: stri
 /** Lines for every account in the snapshot. `tags` = sheet tags with overrides applied. */
 export function buildAllocation(snap: Snapshot, tags: Record<string, AllocTag>, tagsAsOf: string | null = null): AllocationData {
   const acc = new Map<string, AllocLine>(); // key: type|symbol
-  const add = (symbol: string, type: LineType, value: number, risk: RiskLevel, basket: string, name: string) => {
-    if (!(value > 0)) return;
+  const add = (symbol: string, type: LineType, value: number, risk: RiskLevel, basket: string, name: string): AllocLine | null => {
+    if (!(value > 0)) return null;
     const key = `${type}|${symbol}`;
     const cur = acc.get(key);
     if (cur) {
       cur.value += value;
       if (!cur.name && name) cur.name = name;
-      return;
+      return cur;
     }
-    acc.set(key, { symbol, name, type, basket, risk, aiInfra: type !== "Crash hedge" && isAiInfraBasket(basket), value });
+    const line: AllocLine = { symbol, name, type, basket, risk, aiInfra: type !== "Crash hedge" && isAiInfraBasket(basket), value };
+    acc.set(key, line);
+    return line;
   };
 
   let totalCash = 0;
@@ -121,7 +127,15 @@ export function buildAllocation(snap: Snapshot, tags: Record<string, AllocTag>, 
       const sym = e.symbol.toUpperCase();
       const t = resolveTag(sym, tags);
       const risk: RiskLevel = LEVERAGED.has(sym) ? "High" : (t.risk ?? "Untagged");
-      add(sym, "Shares", equityValue(e), risk, t.basket, t.name || e.name || "");
+      const line = add(sym, "Shares", equityValue(e), risk, t.basket, t.name || e.name || "");
+      // Covered calls add no capital (the shares are already counted) and keep the
+      // stock's risk level. The one real extra risk is a strike below the shares'
+      // cost basis: assignment there locks in a loss, so it is flagged.
+      const calls = options.filter((o) => o.kind === "covered-call" && o.side === "short" && o.symbol.toUpperCase() === sym);
+      if (line && calls.length) {
+        line.covered = true;
+        if (calls.some((o) => strikeBelowCost(o.strike, e.avgCost))) line.ccBelowCost = true;
+      }
     }
 
     if (data.crypto && data.crypto.length) {

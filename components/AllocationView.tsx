@@ -150,7 +150,14 @@ export function AllocationView({ data, today }: { data: AllocationData; today: s
               <tr key={`${l.type}|${l.symbol}`} className="border-t border-border">
                 <td className="px-3 py-1.5 font-mono font-semibold">{l.symbol}</td>
                 <td className="max-w-[160px] truncate px-2 py-1.5 text-muted">{l.name || "—"}</td>
-                <td className="px-2 py-1.5">{l.type}</td>
+                <td className="px-2 py-1.5">
+                  {l.covered ? "Shares (covered)" : l.type}
+                  {l.ccBelowCost && (
+                    <span className="ml-1 text-amber-300" title="A covered call is struck below the shares' cost basis: assignment would lock in a loss">
+                      · strike below cost
+                    </span>
+                  )}
+                </td>
                 <td className={`px-2 py-1.5 ${l.basket === "Untagged" ? "text-amber-300" : ""}`}>{l.basket}</td>
                 <td className="px-2 py-1.5">
                   <span className="rounded px-1.5 py-0.5" style={{ background: `${RISK_COLORS[l.risk] ?? "#94a3b8"}26`, color: RISK_COLORS[l.risk] }}>
@@ -196,7 +203,8 @@ export function AllocationView({ data, today }: { data: AllocationData; today: s
         <p>
           Rules: shares at shares × price; LEAPS calls at market value (QQQ / SPY and other index funds go in Broad market); cash-secured
           puts at strike × 100 × contracts, at the stock’s own risk level; crash hedges are long puts and debit put spreads on QQQ / SMH / SPY at market value; covered
-          calls, credit spreads and other options are left out; free cash = total cash − put set-aside. Risk levels and baskets come from
+          calls add nothing (the shares are already counted, at the stock’s risk level) and are flagged when struck below cost basis;
+          credit spreads and other options are left out; free cash = total cash − put set-aside. Risk levels and baskets come from
           the approved-stocks sheet{data.tagsAsOf ? ` (risk data as of ${data.tagsAsOf})` : ""}; leveraged ETFs and LEAPS calls count as
           High. AI infrastructure = {AI_INFRA_BASKETS.join(", ")}.
         </p>
