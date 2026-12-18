@@ -11,14 +11,18 @@ interface YahooChart {
     result?: {
       meta?: { longName?: string; shortName?: string; regularMarketPrice?: number; exchangeTimezoneName?: string };
       timestamp?: number[];
-      indicators?: { quote?: { open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; close?: (number | null)[] }[] };
+      indicators?: {
+        quote?: { open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; close?: (number | null)[] }[];
+        adjclose?: { adjclose?: (number | null)[] }[];
+      };
     }[];
     error?: { code?: string; description?: string } | null;
   };
 }
 
 export type YahooBars =
-  | { bars: Bars; companyName?: string; spotPrice: number | null }
+  // adjClose: dividend-adjusted closes, one per bar (the close itself where Yahoo has none).
+  | { bars: Bars; adjClose: number[]; companyName?: string; spotPrice: number | null }
   | { error: string };
 
 function toDateInZone(tsSec: number, timeZone: string): string {
@@ -53,6 +57,8 @@ export async function fetchYahooBars(symbol: string): Promise<YahooBars> {
   const high: number[] = [];
   const low: number[] = [];
   const close: number[] = [];
+  const adjClose: number[] = [];
+  const adj = r.indicators?.adjclose?.[0]?.adjclose;
   for (let i = 0; i < ts.length; i++) {
     const o = q.open?.[i], h = q.high?.[i], l = q.low?.[i], c = q.close?.[i];
     if (o == null || h == null || l == null || c == null) continue; // a holiday/partial bar
@@ -61,10 +67,12 @@ export async function fetchYahooBars(symbol: string): Promise<YahooBars> {
     high.push(h);
     low.push(l);
     close.push(c);
+    adjClose.push(adj?.[i] ?? c);
   }
   if (close.length < 30) return { error: `Not enough history to chart ${symbol}.` };
   return {
     bars: { dates, open, high, low, close },
+    adjClose,
     companyName: r.meta?.longName || r.meta?.shortName || undefined,
     spotPrice: r.meta?.regularMarketPrice ?? null,
   };

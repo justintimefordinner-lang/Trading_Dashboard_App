@@ -15,6 +15,7 @@ import { assessVix, REGIME_COLORS, type Regime } from "@/lib/vix";
 import { assessVxn, compareVixVxn, VXN_REGIME_COLORS, type VxnRegime } from "@/lib/vxn";
 import { netCashValue } from "@/lib/calc";
 import { getSensaMarket, type SensaMarketFile } from "@/lib/sensa-market-file";
+import { getMarketCheck, type MarketCheck as MarketCheckData, type CheckState } from "@/lib/market-check";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,7 @@ export default async function VixPage() {
   // there's no VIX snapshot; null on any failure just drops the section.
   const mes = await getMesQuote();
   const sensa = getSensaMarket(snap.meta.source === "example");
+  const check = vix ? await getMarketCheck(vix.inputs.vix) : null;
 
   return (
     <main className="px-4">
@@ -83,6 +85,7 @@ export default async function VixPage() {
             optionsBuyingPower={data.summary.optionsBuyingPower ?? 0}
             mes={mes}
             sensa={sensa}
+            check={check}
           />
         )}
 
@@ -99,7 +102,9 @@ function VixBody({
   totalValue,
   optionsBuyingPower,
   sensa,
+  check,
 }: {
+  check?: MarketCheckData | null;
   sensa?: SensaMarketFile | null;
   vix: NonNullable<ReturnType<typeof getVixSnapshot>>;
   uncommitted: number; // cash after commitments, signed (calc.netCashValue)
@@ -192,6 +197,8 @@ function VixBody({
             {divergence && <p className={`mt-2 text-[11px] leading-relaxed ${divergenceTone}`}>{divergence.note}</p>}
           </div>
         )}
+
+        {check && check.rows.length > 0 && <MarketCheckRows check={check} />}
       </Card>
 
       {/* Posture — framework target band + where you actually sit */}
@@ -287,6 +294,56 @@ function shortMoney(n: number): string {
   if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(1)}B`;
   if (a >= 1e6) return `${sign}$${Math.round(a / 1e6)}M`;
   return `${sign}$${Math.round(a / 1e3)}K`;
+}
+
+const CHECK_BADGE: Record<CheckState, { label: string; chip: string }> = {
+  good: { label: "Good", chip: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30" },
+  mixed: { label: "Mixed", chip: "bg-amber-500/15 text-amber-300 ring-amber-500/30" },
+  bad: { label: "Bad", chip: "bg-rose-500/15 text-rose-300 ring-rose-500/30" },
+  later: { label: "Later", chip: "bg-sky-500/15 text-sky-300 ring-sky-500/30" },
+};
+
+const shortDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** Five-signal "is the selloff over?" scorecard, read-only (lib/market-check.ts). */
+function MarketCheckRows({ check }: { check: MarketCheckData }) {
+  return (
+    <div className="mt-4 border-t border-border pt-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="text-xs text-muted">Market check · {shortDate(check.asof)}</div>
+        <div className="text-[12px] font-semibold text-text">{check.summary}</div>
+      </div>
+      {check.beforeSummary && check.beforeDate && (
+        <div className="mt-0.5 text-right text-[10px] text-muted">
+          3 sessions ago ({shortDate(check.beforeDate)}): {check.beforeSummary}
+        </div>
+      )}
+      <ul className="mt-2 space-y-2">
+        {check.rows.map((r) => {
+          const b = CHECK_BADGE[r.state];
+          const changed = r.before != null && r.before !== r.state;
+          return (
+            <li key={r.key} className="flex items-start gap-2.5">
+              <span className={`mt-0.5 w-12 shrink-0 rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold ring-1 ring-inset ${b.chip}`}>
+                {b.label}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[12px] font-medium text-text">
+                  {r.name}
+                  {changed && <span className="ml-1.5 text-[10px] font-normal text-muted">was {CHECK_BADGE[r.before!].label.toLowerCase()}</span>}
+                </div>
+                <div className="text-[11px] leading-snug text-muted">{r.detail}</div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-2 text-[10px] leading-snug text-muted">
+        Five quick reads on whether a selloff is turning. Breadth uses the 11 S&amp;P sector funds. For information only: this score
+        is not backtested and nothing in the app trades on it.
+      </p>
+    </div>
+  );
 }
 
 /** SPX dealer gamma, the fear and greed score and the session's net option
