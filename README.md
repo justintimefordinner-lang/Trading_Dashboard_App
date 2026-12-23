@@ -17,6 +17,7 @@ built-in demo dataset, so you can explore the whole UI immediately.
   Greeks, breakevens, and chance-of-profit
 - **Closed trades** — realized round-trips per strategy bucket
 - **Research & screeners** — approved-stock research signals and a CSP candidate screener
+- **Taxes** — open losses that could still be booked this year with wash-sale checks, and scored approved names well off their highs (a card on Research; needs the bridge's `fundamentals.py`)
 - **Market context** — VIX regime guide, and the morning briefing (a card on Research)
 - **Hedge Desk** — a standing index-put program read against the selected account, on its own
   tab. A four-setting dial (Calm, Uneasy, Stressed, Crisis) set from VXN, VIX, the VIX curve and

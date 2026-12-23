@@ -181,6 +181,17 @@ export default async function ResearchPage({
         </Card>
       </Link>
 
+      {/* Taxes — open losses that could still be booked this year, and beaten-down approved names to look at. */}
+      <Link href="/taxes" className="mt-2 block active:opacity-80">
+        <Card className="flex items-center justify-between gap-3 bg-rose-500/5 px-4 py-3 ring-1 ring-inset ring-rose-500/25">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-rose-200">Taxes</div>
+            <div className="text-[11px] text-muted">Losses you can still take this year · where to redeploy · wash-sale checks</div>
+          </div>
+          <span className="shrink-0 text-sm font-medium text-rose-300">Open ›</span>
+        </Card>
+      </Link>
+
       {/* Trader — only when the trader service is installed (its suggestions file exists). */}
       {trader && (
         <Link href="/trader" className="mt-2 block active:opacity-80">
