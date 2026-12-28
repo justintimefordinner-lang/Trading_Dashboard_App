@@ -19,7 +19,7 @@ import { accountLabel } from "@/lib/account-shared";
 import { ManualStockEntry } from "@/components/ManualStockEntry";
 import { readUnresolvedStocks, readManualStockSales, readManualCostBases } from "@/lib/bridge-files";
 import { EnteredCostBases } from "@/components/EnteredCostBases";
-import { isBoughtPut } from "@/lib/puts";
+import { isBoughtOption } from "@/lib/payoff";
 import type { OptionKind } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export const dynamic = "force-dynamic";
 const KIND_KEY: Record<OptionKind, string> = {
   csp: "csp",
   "leap-call": "leap",
-  "leap-put-hedge": "spread",
+  "leap-put-hedge": "leap",
   "covered-call": "covered",
   "put-spread": "spread",
   "call-spread": "spread",
@@ -53,16 +53,16 @@ export default async function PnlPage() {
   const realized: BucketInput[] = [
     { key: "csp", label: "CSPs", items: cspF.closed.map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.strike}`, openedAt: r.openedAt, daysHeld: r.daysHeld })) },
     { key: "covered", label: "Covered calls", items: coveredF.closed.map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.strike}`, openedAt: r.openedAt, daysHeld: r.daysHeld })) },
-    // Bought puts sit with the spreads, on the same page (/options/spread).
-    { key: "spread", label: "Puts & spreads", items: [...spreadF.closed.map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.shortStrike}/${r.longStrike}`, openedAt: r.openedAt, daysHeld: r.daysHeld })), ...leapF.closed.filter((r) => r.optionType === "put").map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.strike} put`, openedAt: r.openedAt, daysHeld: r.daysHeld }))] },
-    { key: "leap", label: "LEAPs", items: leapF.closed.filter((r) => r.optionType === "call").map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.strike}`, openedAt: r.openedAt, daysHeld: r.daysHeld })) },
+    { key: "spread", label: "Spreads", items: spreadF.closed.map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.shortStrike}/${r.longStrike}`, openedAt: r.openedAt, daysHeld: r.daysHeld })) },
+    { key: "leap", label: "Calls & puts", items: leapF.closed.map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `$${r.strike} ${r.optionType}`, openedAt: r.openedAt, daysHeld: r.daysHeld })) },
     { key: "stock", label: "Stocks", items: stockF.closed.map((r) => ({ pnl: r.realizedPnl, date: r.closedAt, sym: r.symbol, strikeLabel: `${px(r.avgOpen)} → ${px(r.avgClose)}${r.manualBasis && !r.manualEntry ? " · cost entered by hand" : ""}${r.schwabLots ? " · Schwab's lots" : ""}`, openedAt: r.openedAt, daysHeld: r.daysHeld })) },
   ];
 
   // Open — current unrealized mark-to-market per bucket.
   const openByKey: Record<string, { pnl: number; sym?: string; strikeLabel?: string; openedAt?: string; daysHeld?: number }[]> = {};
   for (const o of data.options) {
-    const key = isBoughtPut(o) ? "spread" : (KIND_KEY[o.kind] ?? "other");
+    // Bought options share a bucket whatever their expiration, like their closed trades.
+    const key = isBoughtOption(o) ? "leap" : (KIND_KEY[o.kind] ?? "other");
     (openByKey[key] ??= []).push({
       pnl: optionPnl(o),
       sym: o.symbol,
@@ -74,8 +74,8 @@ export default async function PnlPage() {
   const open: BucketInput[] = [
     { key: "csp", label: "CSPs", items: openByKey.csp ?? [] },
     { key: "covered", label: "Covered calls", items: openByKey.covered ?? [] },
-    { key: "spread", label: "Puts & spreads", items: openByKey.spread ?? [] },
-    { key: "leap", label: "LEAPs", items: openByKey.leap ?? [] },
+    { key: "spread", label: "Spreads", items: openByKey.spread ?? [] },
+    { key: "leap", label: "Calls & puts", items: openByKey.leap ?? [] },
     { key: "stock", label: "Stocks", items: data.equities.map((e) => ({ pnl: equityPnl(e), sym: e.symbol, strikeLabel: `${px(e.avgCost)} → ${px(e.price)}` })) },
     { key: "other", label: "Other", items: openByKey.other ?? [] },
   ];

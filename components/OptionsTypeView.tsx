@@ -13,6 +13,8 @@ import { OpenGroupCard } from "@/components/OpenGroupCard";
 import { CspCashPlan, CASH_BUCKETS, cashBucketIndex } from "@/components/CspCashPlan";
 import { cspCollateral, cspInsight, daysToExpiry, fmtMoney, fmtPct, isCashSettledIndex, optionBasis, optionMarketValue, optionPnl } from "@/lib/calc";
 import { CSP_DEFAULT_DIR, LEAP_DEFAULT_DIR, nextSort, sortCsps, sortLeaps, type Sort } from "@/lib/option-sort";
+import { PayoffMap } from "@/components/PayoffMap";
+import { payoffGroups } from "@/lib/payoff";
 import type { ClosedCSP, ClosedLeap, OptionPosition } from "@/lib/types";
 import { SimulateControls } from "@/components/SimulateControls";
 import { useIvSkew } from "@/lib/simConfig";
@@ -87,7 +89,7 @@ export function OptionsTypeView({
       <SimulateControls on={sim && canSim} onToggle={() => setSim((v) => !v)} disabled={!canSim} />
     ) : undefined;
 
-  const noun = type === "csp" ? "CSP" : "LEAP";
+  const noun = type === "csp" ? "CSP" : "call or put";
   const closedCount = type === "csp" ? closedCsps.length : closedLeaps.length;
 
   // Classify each open CSP by the same insight engine that labels the cards:
@@ -193,7 +195,8 @@ export function OptionsTypeView({
           },
         ]
       : [
-          { title: "LEAP Calls", note: "tap a column header to sort", items: sortLeaps(effectiveOpen.filter((o) => o.kind === "leap-call"), sort), variant: "long" as const, action: undefined, emptyLabel: undefined },
+          { title: "Bought calls", note: "tap a column header to sort", items: sortLeaps(effectiveOpen.filter((o) => o.optionType === "call"), sort), variant: "long" as const, action: undefined, emptyLabel: undefined },
+          { title: "Bought puts", note: "tap a column header to sort", items: sortLeaps(effectiveOpen.filter((o) => o.optionType === "put"), sort), variant: "long" as const, action: undefined, emptyLabel: undefined },
         ].filter((g) => g.items.length > 0);
 
   return (
@@ -257,6 +260,7 @@ export function OptionsTypeView({
                 Schwab close values.
               </p>
             )}
+            {type === "leap" && <PayoffMap groups={payoffGroups(effectiveOpen, [], daysToExpiry)} />}
             {groups.map((g, gi) => (
               <OpenGroupCard
                 key={g.title}
@@ -279,11 +283,22 @@ export function OptionsTypeView({
         <ClosedOptions csps={closedCsps} leaps={closedLeaps} initialType={type} lockType initialMode={closedMode} initialMonths={closedMonths} initialUntil={closedUntil} />
       )}
 
+      {type === "leap" && (
+        <Link href="/hedge" className="mt-3 block active:opacity-80">
+          <Card className="flex items-center justify-between px-4 py-3">
+            <span className="text-sm font-medium">
+              When to sell or roll each hedge <span className="font-normal text-muted">in the Hedge Desk</span>
+            </span>
+            <span className="text-muted">›</span>
+          </Card>
+        </Link>
+      )}
+
       {/* Find new — jumps to the matching Research vehicle */}
       <Link href={`/research?vehicle=${type === "csp" ? "CSP" : "LEAP"}`} className="mt-3 block active:opacity-80">
         <Card className="flex items-center justify-between px-4 py-3">
           <span className="text-sm font-medium">
-            Find new {noun} <span className="font-normal text-muted">in Research</span>
+            Find new {type === "csp" ? "CSP" : "LEAP"} <span className="font-normal text-muted">in Research</span>
           </span>
           <span className="text-muted">›</span>
         </Card>

@@ -17,7 +17,7 @@ import { useIvSkew } from "@/lib/simConfig";
 import { SimValue } from "@/components/SimValue";
 import { simulatePosition, hasSimulatableMove } from "@/lib/simulate";
 import { cspCollateralTotal, fmtMoney, optionBasis, optionMarketValue, optionNetValue, optionPnl, spreadRiskCapital } from "@/lib/calc";
-import { countPutsAndSpreads, isBoughtPut, isPutOrSpread } from "@/lib/puts";
+import { countSpreads, isBoughtOption, isSpreadLeg } from "@/lib/payoff";
 import type { OptionPosition } from "@/lib/types";
 
 // Capital-donut slice colors (match the CSP/LEAP side accents). Kept local so the
@@ -107,9 +107,9 @@ export function OptionsSummarySim({
   };
 
   const csps = options.filter((o) => o.kind === "csp");
-  const leaps = options.filter((o) => o.kind === "leap-call");
+  const leaps = options.filter(isBoughtOption); // calls and puts bought on their own
   const covered = options.filter((o) => o.kind === "covered-call");
-  const putsAndSpreads = options.filter(isPutOrSpread);
+  const spreads = options.filter(isSpreadLeg);
 
   // Capital-allocation donut. Use the props when passed, but when an out-of-sync page
   // omits them, derive both from `options` so the summary is self-sufficient and can't
@@ -117,15 +117,15 @@ export function OptionsSummarySim({
   const allocation: DonutSlice[] =
     allocationProp ?? [
       { label: "CSPs", value: cspCollateralTotal(csps), color: CSP_COLOR },
-      { label: "LEAPs", value: sum(leaps, optionMarketValue), color: LEAP_COLOR },
-      { label: "Puts & spreads", value: sum(options.filter(isBoughtPut), optionMarketValue) + spreadRiskCapital(options), color: SPREAD_COLOR },
+      { label: "Calls & puts", value: sum(leaps, optionMarketValue), color: LEAP_COLOR },
+      { label: "Spreads", value: spreadRiskCapital(options), color: SPREAD_COLOR },
     ];
   const stratTotal = stratTotalProp ?? allocation.reduce((s, a) => s + a.value, 0);
 
   const allSim = simOf(options);
   // "Market value" of the options book, by strategy:
   //   CSPs    → cash collateral + the CSP's P/L
-  //   LEAPs and bought puts → market value (they're long assets)
+  //   Calls & puts → market value (they're long assets)
   //   Covered → just the short call's P/L (the shares sit in equities, valued there)
   //   Spreads → defined-risk capital + the spread's P/L
   // Collateral and defined risk are strike/entry-based, so they're static under Simulate;
@@ -133,7 +133,7 @@ export function OptionsSummarySim({
   const structuredValue = (arr: OptionPosition[]) =>
     cspCollateralTotal(arr) +
     sum(arr.filter((o) => o.kind === "csp"), optionPnl) +
-    sum(arr.filter((o) => o.kind === "leap-call" || isBoughtPut(o)), optionMarketValue) +
+    sum(arr.filter((o) => isBoughtOption(o)), optionMarketValue) +
     sum(arr.filter((o) => o.kind === "covered-call"), optionPnl) +
     spreadRiskCapital(arr) +
     sum(arr.filter((o) => o.kind === "put-spread" || o.kind === "call-spread"), optionPnl);
@@ -145,7 +145,7 @@ export function OptionsSummarySim({
   const cspC = card(csps, optionBasis);
   const leapC = card(leaps, optionMarketValue);
   const covC = card(covered, optionBasis);
-  const sprC = card(putsAndSpreads, optionNetValue);
+  const sprC = card(spreads, optionNetValue);
 
   return (
     <>
@@ -184,8 +184,8 @@ export function OptionsSummarySim({
             </ul>
           </div>
           <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
-            Share of capital deployed by strategy — CSP collateral (cash-secured) vs current LEAP market value
-            vs bought puts at market value plus the defined risk of spreads.
+            Share of capital deployed by strategy — CSP collateral (cash-secured) vs bought calls and puts
+            at market value vs the defined risk of spreads.
           </p>
         </Card>
       )}
@@ -209,11 +209,11 @@ export function OptionsSummarySim({
       {/* Per-strategy summary cards — tap to drill in */}
       <div className="mt-3 grid grid-cols-2 gap-2 tablet:mt-0">
         <SideCard href="/options/csp" label="CSPs" count={csps.length} valueLabel="Premium received" {...cspC} on={on} accent="csp" />
-        <SideCard href="/options/leap" label="LEAPs" count={leaps.length} {...leapC} on={on} accent="leap" />
+        <SideCard href="/options/leap" label="Calls & Puts" count={leaps.length} {...leapC} on={on} accent="leap" />
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2 tablet:mt-0">
         <SideCard href="/options/covered" label="Covered" count={covered.length} valueLabel="Premium received" {...covC} on={on} accent="covered" />
-        <SideCard href="/options/spread" label="Puts & Spreads" count={countPutsAndSpreads(options)} valueLabel="Net value" {...sprC} on={on} accent="spread" />
+        <SideCard href="/options/spread" label="Spreads" count={countSpreads(options)} valueLabel="Net value" {...sprC} on={on} accent="spread" />
       </div>
       </div>
       </div>

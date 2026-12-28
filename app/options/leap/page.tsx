@@ -10,12 +10,9 @@ import { getSelectedAccount } from "@/lib/account";
 import { getClosedCsps } from "@/lib/csp-closed";
 import { getClosedLeaps } from "@/lib/leaps-closed";
 import { parseClosedWindow } from "@/lib/date-range";
-import type { OptionPosition } from "@/lib/types";
+import { isBoughtOption } from "@/lib/payoff";
 
 export const dynamic = "force-dynamic";
-
-// Bought puts are on the Puts & Spreads page.
-const isLeap = (o: OptionPosition) => o.kind === "leap-call";
 
 export default async function OptionsLeapPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; until?: string; symbol?: string }> }) {
   const feed = await appFeed(); // the data badge: next refresh, or Login needed / failed
@@ -24,17 +21,18 @@ export default async function OptionsLeapPage({ searchParams }: { searchParams: 
   const snap = await getSnapshot();
   const { id, data } = await getSelectedAccount(snap);
   const sym = symbol?.toUpperCase();
-  const allLeaps = data.options.filter(isLeap);
+  // Every call and put bought on its own, whatever its expiration.
+  const allLeaps = data.options.filter(isBoughtOption);
   const tickers = [...new Set(allLeaps.map((o) => o.symbol.toUpperCase()))].sort();
   const open = allLeaps.filter((o) => !sym || o.symbol.toUpperCase() === sym);
   const closedCsps = (await getClosedCsps()).closed.filter((c) => !sym || c.symbol.toUpperCase() === sym);
-  const closedLeaps = (await getClosedLeaps()).closed.filter((c) => c.optionType === "call" && (!sym || c.symbol.toUpperCase() === sym));
+  const closedLeaps = (await getClosedLeaps()).closed.filter((c) => !sym || c.symbol.toUpperCase() === sym);
 
   return (
     <main className="px-4">
       <ShowAmounts>
         <PageHeader
-          title="LEAPs"
+          title="Calls & Puts"
           subtitle={
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <AccountSwitcher accounts={snap.accounts} selectedId={id} />

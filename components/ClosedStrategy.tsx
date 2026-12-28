@@ -1,6 +1,6 @@
 "use client";
 
-// Closed round-trips for covered calls OR bought puts and vertical spreads. Shares the same time
+// Closed round-trips for covered calls OR vertical spreads. Shares the same time
 // filter (YTD · calendar-month slider · Today) and stat header as the CSP/LEAP
 // closed view, but renders strategy-specific rows. Kept separate from
 // ClosedOptions so the proven CSP/LEAP view stays untouched.
@@ -12,12 +12,9 @@ import { Amt } from "@/components/privacy";
 import { fmtMoney, fmtPct } from "@/lib/calc";
 import { inRange, rangeSubLabel, type Range, windowRange } from "@/lib/date-range";
 import { TimeFilter } from "@/components/TimeFilter";
-import type { ClosedCoveredCall, ClosedLeap, ClosedSpread } from "@/lib/types";
+import type { ClosedCoveredCall, ClosedSpread } from "@/lib/types";
 
-type Item = ClosedCoveredCall | ClosedSpread | ClosedLeap;
-const isPut = (it: Item): it is ClosedLeap => "costBasis" in it;
-const isSpread = (it: Item): it is ClosedSpread => "shortStrike" in it;
-const returnOf = (it: Item) => (isPut(it) ? it.returnPct : isSpread(it) ? it.returnOnRisk : it.returnOnNotional);
+type Item = ClosedCoveredCall | ClosedSpread;
 
 const chipFor = (outcome: string) =>
   outcome === "closed_loss"
@@ -63,7 +60,7 @@ export function ClosedStrategy({
   const sortVal = (it: Item, k: SortKey): number => {
     switch (k) {
       case "return":
-        return returnOf(it);
+        return kind === "covered" ? (it as ClosedCoveredCall).returnOnNotional : (it as ClosedSpread).returnOnRisk;
       case "ann":
         return it.annualized;
       case "pnl":
@@ -100,7 +97,7 @@ export function ClosedStrategy({
   const wins = items.filter((it) => it.realizedPnl > 0).length;
   const pnlText = `${totalPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(totalPnl))}`;
   const pnlTone = totalPnl >= 0 ? "text-emerald-400" : "text-rose-400";
-  const noun = kind === "covered" ? "Covered call" : "Put & spread";
+  const noun = kind === "covered" ? "Covered call" : "Spread";
 
   return (
     <div>
@@ -148,12 +145,12 @@ export function ClosedStrategy({
             {items.map((it) => {
               const uid = uidOf(it);
               const open = openId === uid;
-              const ret = returnOf(it);
+              const ret = kind === "covered" ? (it as ClosedCoveredCall).returnOnNotional : (it as ClosedSpread).returnOnRisk;
               const label =
-                isSpread(it)
-                  ? `${it.symbol} $${it.shortStrike}/${it.longStrike}${it.optionType === "put" ? "p" : "c"}`
-                  : `${it.symbol} $${it.strike}${isPut(it) ? "p" : "c"}`;
-              const sub = isSpread(it) ? `${it.optionType === "put" ? "Put" : "Call"} spread` : isPut(it) ? "Bought put" : "Covered call";
+                kind === "covered"
+                  ? `${it.symbol} $${(it as ClosedCoveredCall).strike}c`
+                  : `${it.symbol} $${(it as ClosedSpread).shortStrike}/${(it as ClosedSpread).longStrike}${(it as ClosedSpread).optionType === "put" ? "p" : "c"}`;
+              const sub = kind === "covered" ? "Covered call" : `${(it as ClosedSpread).optionType === "put" ? "Put" : "Call"} spread`;
               return (
                 <div key={uid}>
                   <button
@@ -187,7 +184,11 @@ export function ClosedStrategy({
                     </span>
                   </button>
                   {open &&
-                    (isSpread(it) ? <SpreadRows s={it} /> : isPut(it) ? <PutRows p={it} /> : <CoveredRows c={it} />)}
+                    (kind === "covered" ? (
+                      <CoveredRows c={it as ClosedCoveredCall} />
+                    ) : (
+                      <SpreadRows s={it as ClosedSpread} />
+                    ))}
                 </div>
               );
             })}
@@ -205,7 +206,7 @@ export function ClosedStrategy({
       <p className="mt-3 px-1 text-[11px] leading-relaxed text-muted">
         {kind === "covered"
           ? "Realized covered-call round-trips reconstructed from filled option orders. Return is premium net of buy-to-close, on the strike notional."
-          : "Realized round-trips for bought puts and vertical spreads (both legs together), reconstructed from filled option orders. Return is on what the put cost, or on the spread's defined risk."}
+          : "Realized vertical-spread round-trips (short + long leg) reconstructed from filled option orders. Return is on defined risk."}
       </p>
     </div>
   );
@@ -235,26 +236,6 @@ function CoveredRows({ c }: { c: ClosedCoveredCall }) {
         }
       />
       <Row k="Return on notional" v={`${(c.returnOnNotional * 100).toFixed(2)}% · ${fmtPct(c.annualized, 0)} annualized`} />
-    </dl>
-  );
-}
-
-function PutRows({ p }: { p: ClosedLeap }) {
-  return (
-    <dl className="space-y-1.5 bg-surface-2/40 px-3 pb-3 pt-1 text-[11px]">
-      <Row k="Opened → closed" v={`${p.openedAt} → ${p.closedAt} (${p.daysHeld}d held)`} />
-      <Row k="Contracts" v={`${p.contracts} (×100 = ${p.contracts * 100} sh)`} />
-      <Row k="Paid" v={<><Amt>{fmtMoney(p.costBasis, { cents: true })}</Amt> <span className="text-muted">(${p.entryPerShare.toFixed(2)}/sh)</span></>} />
-      <Row k="Sold for" v={p.outcome === "expired" ? "$0 (expired worthless)" : <Amt>{fmtMoney(p.proceeds, { cents: true })}</Amt>} />
-      <Row
-        k="Realized P/L"
-        v={
-          <span className={p.realizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"}>
-            <Amt>{`${p.realizedPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(p.realizedPnl), { cents: true })}`}</Amt>
-          </span>
-        }
-      />
-      <Row k="Return on cost" v={`${(p.returnPct * 100).toFixed(2)}% · ${fmtPct(p.annualized, 0)} annualized`} />
     </dl>
   );
 }

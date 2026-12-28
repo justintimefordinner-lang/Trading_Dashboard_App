@@ -43,7 +43,7 @@ function ClockIcon() {
 const BREAKDOWN: { key: string; label: string }[] = [
   { key: "csp", label: "CSPs" },
   { key: "covered", label: "Covered" },
-  { key: "leap", label: "LEAPs" },
+  { key: "leap", label: "Calls & puts" },
   { key: "spread", label: "Spreads" },
   { key: "stock", label: "Stocks" },
 ];

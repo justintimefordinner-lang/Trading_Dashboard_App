@@ -10,7 +10,7 @@ import {
   optionMarketValue,
   spreadRiskCapital,
 } from "./calc";
-import { isBoughtPut } from "./puts";
+import { isBoughtPut } from "./payoff";
 
 export interface HoldingBreakout {
   key: string;
@@ -36,7 +36,7 @@ const STRAT_META: Record<string, { label: string; route: string }> = {
   stock: { label: "Stock", route: "/stocks" },
   csp: { label: "CSPs", route: "/options/csp" },
   leap: { label: "LEAPs", route: "/options/leap" },
-  put: { label: "Bought puts", route: "/options/spread" },
+  put: { label: "Bought puts", route: "/options/leap" },
   spread: { label: "Spreads", route: "/options/spread" },
 };
 

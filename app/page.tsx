@@ -1,4 +1,4 @@
-import { isBoughtPut } from "@/lib/puts";
+import { isBoughtPut } from "@/lib/payoff";
 import { UpdateDot } from "@/components/UpdateDot";
 import Link from "next/link";
 import { Card, PageHeader, SectionTitle, Stat } from "@/components/ui";

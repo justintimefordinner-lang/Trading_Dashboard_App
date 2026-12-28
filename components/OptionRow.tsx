@@ -326,7 +326,7 @@ function LeapDetail({ o }: { o: OptionPosition }) {
           }
         />
         <Row k="Expires" v={`${o.expiration} (${dte} DTE · ~${months}mo)`} />
-        <Row k="Type" v={isPut ? "Bought put" : "Long call (LEAP)"} />
+        <Row k="Type" v={isPut ? "Bought put" : "Bought call"} />
         <Row k="Contracts" v={`${o.qty} (×100 = ${o.qty * 100} sh)`} />
         <Row k="Cost basis" v={<><Amt>{fmtMoney(cost)}</Amt> <span className="text-muted">(${o.entryPerShare.toFixed(2)}/sh)</span></>} />
         <Row k="Market value" v={<><Amt>{fmtMoney(val)}</Amt> <span className="text-muted">(${o.mark.toFixed(2)}/sh)</span></>} />

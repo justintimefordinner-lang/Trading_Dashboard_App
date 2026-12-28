@@ -7,7 +7,7 @@ import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { getSnapshot } from "@/lib/snapshot";
 import { getSelectedAccount } from "@/lib/account";
 import { cspCollateral, optionMarketValue, spreadRiskCapital } from "@/lib/calc";
-import { isBoughtPut } from "@/lib/puts";
+import { isBoughtOption } from "@/lib/payoff";
 import { OptionsSummarySim } from "@/components/OptionsSummarySim";
 import { CampaignRow } from "@/components/WheelCampaigns";
 import { getCampaigns } from "@/lib/campaigns-load";
@@ -15,13 +15,12 @@ import { WHEEL_CAMPAIGNS } from "@/lib/features";
 import type { OptionPosition } from "@/lib/types";
 
 const CSP_COLOR = "#38bdf8"; // sky — matches the CSP side accent
-const LEAP_COLOR = "#a78bfa"; // violet — matches the LEAP side accent
-const SPREAD_COLOR = "#fbbf24"; // amber — matches the Puts & Spreads side accent
+const LEAP_COLOR = "#a78bfa"; // violet — matches the Calls & Puts side accent
+const SPREAD_COLOR = "#fbbf24"; // amber — matches the Spreads side accent
 
 export const dynamic = "force-dynamic";
 
 const isCsp = (o: OptionPosition) => o.kind === "csp";
-const isLeap = (o: OptionPosition) => o.kind === "leap-call";
 
 // One tappable "side" — the whole column highlights on press so it's clear you're
 // drilling into that entire strategy, not a single metric.
@@ -32,19 +31,19 @@ export default async function OptionsPage() {
 
   const sum = (os: OptionPosition[], f: (o: OptionPosition) => number) => os.reduce((s, o) => s + f(o), 0);
   const csps = options.filter(isCsp);
-  const leaps = options.filter(isLeap);
+  const leaps = options.filter(isBoughtOption);
 
   // Strategy allocation by capital deployed: CSP collateral (cash-secured) vs
   // current LEAP market value. (Raw CSP contract value would read ~2% and hide
   // how much capital the wheel actually ties up.)
   const cspCapital = sum(csps, cspCollateral);
   const leapCapital = sum(leaps, optionMarketValue);
-  const putSpreadCapital = sum(options.filter(isBoughtPut), optionMarketValue) + spreadRiskCapital(options);
-  const stratTotal = cspCapital + leapCapital + putSpreadCapital;
+  const spreadCapital = spreadRiskCapital(options);
+  const stratTotal = cspCapital + leapCapital + spreadCapital;
   const allocation: DonutSlice[] = [
     { label: "CSPs", value: cspCapital, color: CSP_COLOR },
-    { label: "LEAPs", value: leapCapital, color: LEAP_COLOR },
-    { label: "Puts & spreads", value: putSpreadCapital, color: SPREAD_COLOR },
+    { label: "Calls & puts", value: leapCapital, color: LEAP_COLOR },
+    { label: "Spreads", value: spreadCapital, color: SPREAD_COLOR },
   ];
 
   // Parked behind WHEEL_CAMPAIGNS (lib/features.ts): nothing is read or shown unless it is on.
@@ -116,8 +115,8 @@ export default async function OptionsPage() {
 
         <SectionTitle>How this works</SectionTitle>
         <p className="-mt-1 px-1 text-[11px] leading-relaxed text-muted">
-          Tap <span className="text-sky-300">CSPs</span>, <span className="text-violet-300">LEAPs</span>,{" "}
-          <span className="text-emerald-300">Covered</span> or <span className="text-amber-300">Puts &amp; Spreads</span> to open
+          Tap <span className="text-sky-300">CSPs</span>, <span className="text-violet-300">Calls &amp; Puts</span>,{" "}
+          <span className="text-emerald-300">Covered</span> or <span className="text-amber-300">Spreads</span> to open
           a focused view — positions default to <span className="text-text">Open</span>; flip the toggle to{" "}
           <span className="text-text">Closed</span>{" "}
           for that type&apos;s realized round-trips, and find new ideas from

@@ -17,7 +17,7 @@ type TypeKey = "all" | "csp" | "leap";
 const TYPES: { key: TypeKey; label: string }[] = [
   { key: "all", label: "All" },
   { key: "csp", label: "CSPs" },
-  { key: "leap", label: "LEAPS" },
+  { key: "leap", label: "Calls & puts" },
 ];
 
 type Item =
@@ -184,12 +184,12 @@ export function ClosedOptions({
               <Stat label="CSP P/L ›" value={<Amt>{`${cspPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(cspPnl))}`}</Amt>} tone={cspPnl >= 0 ? "pos" : "neg"} sub={`${items.filter((i) => i.kind === "csp").length} closed`} />
             </button>
             <button onClick={() => setType("leap")} className="block text-left active:opacity-80">
-              <Stat label="Leap P/L ›" value={<Amt>{`${leapPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(leapPnl))}`}</Amt>} tone={leapPnl >= 0 ? "pos" : "neg"} sub={`${items.filter((i) => i.kind === "leap").length} closed`} />
+              <Stat label="Call & put P/L ›" value={<Amt>{`${leapPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(leapPnl))}`}</Amt>} tone={leapPnl >= 0 ? "pos" : "neg"} sub={`${items.filter((i) => i.kind === "leap").length} closed`} />
             </button>
           </>
         ) : (
           <>
-            <Stat label={type === "csp" ? "CSP P/L" : "Leap P/L"} value={<Amt>{`${totalPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(totalPnl))}`}</Amt>} tone={totalPnl >= 0 ? "pos" : "neg"} sub={`${items.length} closed · ${rangeSubLabel(r)}`} />
+            <Stat label={type === "csp" ? "CSP P/L" : "Call & put P/L"} value={<Amt>{`${totalPnl >= 0 ? "+" : "−"}${fmtMoney(Math.abs(totalPnl))}`}</Amt>} tone={totalPnl >= 0 ? "pos" : "neg"} sub={`${items.length} closed · ${rangeSubLabel(r)}`} />
             <Stat label="Win rate" value={items.length ? `${Math.round((wins / items.length) * 100)}%` : "—"} sub={`${wins}/${items.length} profitable`} />
           </>
         )}
@@ -232,7 +232,7 @@ export function ClosedOptions({
                         {d.symbol} ${d.strike}{optType}{d.contracts > 1 ? ` ×${d.contracts}` : ""}
                       </span>
                       <span className="block text-[10px] text-muted">
-                        {d.closedAt} · {it.kind === "csp" ? "CSP" : "LEAP"}
+                        {d.closedAt} · {it.kind === "csp" ? "CSP" : it.data.optionType === "put" ? "Bought put" : "Bought call"}
                       </span>
                     </span>
                     <span className={`tabular text-right text-xs ${d.realizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
@@ -317,7 +317,7 @@ export function ClosedOptions({
 
       <p className="mt-3 px-1 text-[11px] leading-relaxed text-muted">
         Realized round-trips reconstructed from filled option orders. CSP return is on collateral;
-        LEAP return is on cost basis.
+        the return on bought calls and puts is on cost basis.
       </p>
     </div>
   );
