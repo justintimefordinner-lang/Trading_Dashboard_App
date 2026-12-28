@@ -16,13 +16,15 @@ import { SimulateControls } from "@/components/SimulateControls";
 import { useIvSkew } from "@/lib/simConfig";
 import { SimValue } from "@/components/SimValue";
 import { simulatePosition, hasSimulatableMove } from "@/lib/simulate";
-import { cspCollateralTotal, fmtMoney, optionBasis, optionMarketValue, optionPnl, spreadRiskCapital } from "@/lib/calc";
+import { cspCollateralTotal, fmtMoney, optionBasis, optionMarketValue, optionNetValue, optionPnl, spreadRiskCapital } from "@/lib/calc";
+import { countPutsAndSpreads, isBoughtPut, isPutOrSpread } from "@/lib/puts";
 import type { OptionPosition } from "@/lib/types";
 
 // Capital-donut slice colors (match the CSP/LEAP side accents). Kept local so the
 // component can build its own allocation when the page doesn't pass one.
 const CSP_COLOR = "#38bdf8"; // sky
 const LEAP_COLOR = "#a78bfa"; // violet
+const SPREAD_COLOR = "#fbbf24"; // amber
 
 
 const ACCENT = {
@@ -105,9 +107,9 @@ export function OptionsSummarySim({
   };
 
   const csps = options.filter((o) => o.kind === "csp");
-  const leaps = options.filter((o) => o.kind === "leap-call" || o.kind === "leap-put-hedge");
+  const leaps = options.filter((o) => o.kind === "leap-call");
   const covered = options.filter((o) => o.kind === "covered-call");
-  const spreads = options.filter((o) => o.kind === "put-spread" || o.kind === "call-spread");
+  const putsAndSpreads = options.filter(isPutOrSpread);
 
   // Capital-allocation donut. Use the props when passed, but when an out-of-sync page
   // omits them, derive both from `options` so the summary is self-sufficient and can't
@@ -116,13 +118,14 @@ export function OptionsSummarySim({
     allocationProp ?? [
       { label: "CSPs", value: cspCollateralTotal(csps), color: CSP_COLOR },
       { label: "LEAPs", value: sum(leaps, optionMarketValue), color: LEAP_COLOR },
+      { label: "Puts & spreads", value: sum(options.filter(isBoughtPut), optionMarketValue) + spreadRiskCapital(options), color: SPREAD_COLOR },
     ];
   const stratTotal = stratTotalProp ?? allocation.reduce((s, a) => s + a.value, 0);
 
   const allSim = simOf(options);
   // "Market value" of the options book, by strategy:
   //   CSPs    → cash collateral + the CSP's P/L
-  //   LEAPs   → market value (they're long assets)
+  //   LEAPs and bought puts → market value (they're long assets)
   //   Covered → just the short call's P/L (the shares sit in equities, valued there)
   //   Spreads → defined-risk capital + the spread's P/L
   // Collateral and defined risk are strike/entry-based, so they're static under Simulate;
@@ -130,7 +133,7 @@ export function OptionsSummarySim({
   const structuredValue = (arr: OptionPosition[]) =>
     cspCollateralTotal(arr) +
     sum(arr.filter((o) => o.kind === "csp"), optionPnl) +
-    sum(arr.filter((o) => o.kind === "leap-call" || o.kind === "leap-put-hedge"), optionMarketValue) +
+    sum(arr.filter((o) => o.kind === "leap-call" || isBoughtPut(o)), optionMarketValue) +
     sum(arr.filter((o) => o.kind === "covered-call"), optionPnl) +
     spreadRiskCapital(arr) +
     sum(arr.filter((o) => o.kind === "put-spread" || o.kind === "call-spread"), optionPnl);
@@ -142,7 +145,7 @@ export function OptionsSummarySim({
   const cspC = card(csps, optionBasis);
   const leapC = card(leaps, optionMarketValue);
   const covC = card(covered, optionBasis);
-  const sprC = card(spreads, optionMarketValue);
+  const sprC = card(putsAndSpreads, optionNetValue);
 
   return (
     <>
@@ -158,7 +161,7 @@ export function OptionsSummarySim({
           <div className="absolute right-3 top-3 z-10">
             <SimulateControls on={on} onToggle={() => setSim((v) => !v)} disabled={!canSim} />
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4 pt-7">
             <Donut slices={allocation} centerTop={<Amt>{fmtMoney(stratTotal)}</Amt>} centerBottom="capital" />
             <ul className="flex-1 space-y-3">
               {allocation.map((s) => {
@@ -167,7 +170,7 @@ export function OptionsSummarySim({
                   <li key={s.label}>
                     <div className="flex items-center justify-between text-sm">
                       <span className="flex items-center gap-2 font-medium">
-                        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: s.color }} />
                         {s.label}
                       </span>
                       <span className="tabular font-semibold">{Math.round(pct * 100)}%</span>
@@ -181,7 +184,8 @@ export function OptionsSummarySim({
             </ul>
           </div>
           <p className="mt-3 border-t border-border pt-2 text-[11px] leading-relaxed text-muted">
-            Share of capital deployed by strategy — CSP collateral (cash-secured) vs current LEAP market value.
+            Share of capital deployed by strategy — CSP collateral (cash-secured) vs current LEAP market value
+            vs bought puts at market value plus the defined risk of spreads.
           </p>
         </Card>
       )}
@@ -209,7 +213,7 @@ export function OptionsSummarySim({
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2 tablet:mt-0">
         <SideCard href="/options/covered" label="Covered" count={covered.length} valueLabel="Premium received" {...covC} on={on} accent="covered" />
-        <SideCard href="/options/spread" label="Spreads" count={spreads.length} valueLabel="Net value" {...sprC} on={on} accent="spread" />
+        <SideCard href="/options/spread" label="Puts & Spreads" count={countPutsAndSpreads(options)} valueLabel="Net value" {...sprC} on={on} accent="spread" />
       </div>
       </div>
       </div>

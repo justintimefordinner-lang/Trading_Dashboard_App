@@ -70,7 +70,7 @@ const STRATEGY_ROUTE: Record<string, string> = {
 const SHORT_LABEL: Record<string, string> = {
   csp: "CSP",
   covered: "CC",
-  spread: "Spread",
+  spread: "Put/Sprd",
   leap: "LEAP",
   stock: "Stock",
   other: "Other",

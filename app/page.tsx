@@ -1,3 +1,4 @@
+import { isBoughtPut } from "@/lib/puts";
 import { UpdateDot } from "@/components/UpdateDot";
 import Link from "next/link";
 import { Card, PageHeader, SectionTitle, Stat } from "@/components/ui";
@@ -77,7 +78,7 @@ export default async function HomePage() {
   // hedge by market value; CSPs by collateral (the cash securing them), carved out
   // of cash so "Cash (free)" is what's truly uncommitted. Slices sum to total.
   const leapCallsValue = options.filter((o) => o.kind === "leap-call").reduce((s, o) => s + optionMarketValue(o), 0);
-  const hedgeValue = options.filter((o) => o.kind === "leap-put-hedge").reduce((s, o) => s + optionMarketValue(o), 0);
+  const hedgeValue = options.filter(isBoughtPut).reduce((s, o) => s + optionMarketValue(o), 0);
   const cspCollateralValue = options
     .filter((o) => o.kind === "csp" && !isCashSettledIndex(o.symbol))
     .reduce((s, o) => s + cspCollateral(o), 0);

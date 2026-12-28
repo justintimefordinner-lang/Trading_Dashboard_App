@@ -309,7 +309,7 @@ function LeapDetail({ o }: { o: OptionPosition }) {
   const daysHeld = o.openedAt ? daysBetween(o.openedAt) : null;
   const ltDate = o.openedAt ? longTermDate(o.openedAt) : null;
   const daysToLt = ltDate ? daysToExpiry(ltDate) : null;
-  const isHedge = o.kind === "leap-put-hedge";
+  const isPut = o.optionType === "put";
 
   return (
     <div className="border-t border-border bg-surface-2/40 px-4 py-3">
@@ -326,7 +326,7 @@ function LeapDetail({ o }: { o: OptionPosition }) {
           }
         />
         <Row k="Expires" v={`${o.expiration} (${dte} DTE · ~${months}mo)`} />
-        <Row k="Type" v={isHedge ? "Protective put (hedge)" : "Long call (LEAP)"} />
+        <Row k="Type" v={isPut ? "Bought put" : "Long call (LEAP)"} />
         <Row k="Contracts" v={`${o.qty} (×100 = ${o.qty * 100} sh)`} />
         <Row k="Cost basis" v={<><Amt>{fmtMoney(cost)}</Amt> <span className="text-muted">(${o.entryPerShare.toFixed(2)}/sh)</span></>} />
         <Row k="Market value" v={<><Amt>{fmtMoney(val)}</Amt> <span className="text-muted">(${o.mark.toFixed(2)}/sh)</span></>} />

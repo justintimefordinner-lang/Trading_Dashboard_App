@@ -1,6 +1,6 @@
 "use client";
 
-// Single-type view for covered calls or vertical spreads. Pinned Open|Closed
+// Single-type view for covered calls, or for bought puts and vertical spreads together. Pinned Open|Closed
 // toggle (default Open). Covered calls reuse OpenGroupCard; spreads combine their
 // two legs into one complete vertical (SpreadGroupCard) with net stats. Closed
 // round-trips render via ClosedStrategy. Mirrors the CSP/LEAP experience.
@@ -12,10 +12,12 @@ import { Amt } from "@/components/privacy";
 import { OpenGroupCard } from "@/components/OpenGroupCard";
 import { SpreadGroupCard } from "@/components/SpreadGroupCard";
 import { ClosedStrategy } from "@/components/ClosedStrategy";
-import { fmtMoney, fmtPct, optionBasis, optionPnl } from "@/lib/calc";
-import { CSP_DEFAULT_DIR, nextSort, sortCsps, type Sort, type SortDir } from "@/lib/option-sort";
+import { PutMap } from "@/components/PutMap";
+import { isBoughtPut, isSpreadLeg, putGroups, putsAtRisk } from "@/lib/puts";
+import { daysToExpiry, fmtMoney, optionBasis, optionNetValue, optionPnl } from "@/lib/calc";
+import { CSP_DEFAULT_DIR, LEAP_DEFAULT_DIR, nextSort, sortCsps, sortLeaps, type Sort, type SortDir } from "@/lib/option-sort";
 import { buildSpreads, type Spread } from "@/lib/spread";
-import type { ClosedCoveredCall, ClosedSpread, OptionPosition } from "@/lib/types";
+import type { ClosedCoveredCall, ClosedLeap, ClosedSpread, OptionPosition } from "@/lib/types";
 import { SimulateControls } from "@/components/SimulateControls";
 import { useIvSkew } from "@/lib/simConfig";
 import { simulatePosition, hasSimulatableMove } from "@/lib/simulate";
@@ -57,6 +59,7 @@ export function StrategyTypeView({
   open: rawOpen,
   closedCovered,
   closedSpreads,
+  closedPuts = [],
   initialStatus = "open",
   statusFromUrl = false,
   closedMode,
@@ -68,6 +71,7 @@ export function StrategyTypeView({
   open: OptionPosition[];
   closedCovered: ClosedCoveredCall[];
   closedSpreads: ClosedSpread[];
+  closedPuts?: ClosedLeap[]; // spread view only: bought puts, closed
   initialStatus?: Status;
   statusFromUrl?: boolean; // true when ?view= set it — then it wins over persisted
   closedMode?: "all" | "ytd" | "months" | "week" | "today";
@@ -78,6 +82,7 @@ export function StrategyTypeView({
 }) {
   const [status, setStatus] = usePersistentState<Status>("strategy-status", initialStatus, statusFromUrl);
   const [sort, setSort] = usePersistentState<Sort>("strategy-sort", { key: "yr", dir: "asc" });
+  const [putSort, setPutSort] = usePersistentState<Sort>("puts-sort", { key: "dte", dir: "asc" });
   // Covered calls render the CSP column set, so they sort by the CSP keys;
   // spreads sort per-vertical on their own keys (risk instead of collateral).
   const onSort = (key: string) =>
@@ -94,8 +99,8 @@ export function StrategyTypeView({
       <SimulateControls on={sim && canSim} onToggle={() => setSim((v) => !v)} disabled={!canSim} />
     ) : undefined;
 
-  const noun = type === "covered" ? "covered call" : "spread";
-  const closedCount = type === "covered" ? closedCovered.length : closedSpreads.length;
+  const noun = type === "covered" ? "covered call" : "put or spread";
+  const closedCount = type === "covered" ? closedCovered.length : closedSpreads.length + closedPuts.length;
 
   // Covered-call aggregates (per leg).
   const premium = open.reduce((s, o) => s + optionBasis(o), 0);
@@ -105,29 +110,26 @@ export function StrategyTypeView({
 
   // Spread aggregates (per complete vertical). Action filtering removed — all open
   // verticals show; sorting still applies.
-  const { spreads, orphans } = type === "spread" ? buildSpreads(open) : { spreads: [], orphans: [] };
-  const effectiveSpreads = spreads;
-  const sortedSpreads = sortSpreads(effectiveSpreads, sort);
-  const sCredit = effectiveSpreads.reduce((s, x) => s + x.maxProfit, 0);
-  const sRisk = effectiveSpreads.reduce((s, x) => s + x.collateral, 0);
-  const sPnl = effectiveSpreads.reduce((s, x) => s + x.pnl, 0);
-  // Pre-sim spread P/L for the shown verticals (matched by id), for before/after.
+  const { spreads, orphans } = type === "spread" ? buildSpreads(open.filter(isSpreadLeg)) : { spreads: [], orphans: [] };
+  const puts = type === "spread" ? open.filter(isBoughtPut) : [];
+  const bought = sortSpreads(spreads.filter((s) => !s.isCredit), sort);
+  const sold = sortSpreads(spreads.filter((s) => s.isCredit), sort);
+  const openCount = type === "spread" ? puts.length + spreads.length + orphans.length : open.length;
+  // Pre-sim verticals by id, for before/after.
   const rawSpreadById = new Map(
-    (type === "spread" ? buildSpreads(rawOpen).spreads : []).map((s) => [s.id, s]),
+    (type === "spread" ? buildSpreads(rawOpen.filter(isSpreadLeg)).spreads : []).map((s) => [s.id, s]),
   );
-  const sPnlReal = effectiveSpreads.reduce((s, sp) => s + (rawSpreadById.get(sp.id) ?? sp).pnl, 0);
-  const sOpeningYield = sRisk > 0 ? sCredit / sRisk : 0;
-  // Collateral-weighted DTE, same convention as the CSP view.
-  const sWeightedDte = sRisk > 0 ? effectiveSpreads.reduce((s, x) => s + Math.max(x.dte, 0) * x.collateral, 0) / sRisk : 0;
-  const sOpeningAnn = sWeightedDte > 0 ? sOpeningYield * (360 / sWeightedDte) : 0;
-  const spreadEmpty = "No open spreads.";
+  const netWorth = open.reduce((s, o) => s + optionNetValue(o), 0);
+  const netWorthReal = rawOpen.reduce((s, o) => s + optionNetValue(o), 0);
+  const nextOut = [...open].sort((a, b) => a.expiration.localeCompare(b.expiration))[0];
+  const nextDays = nextOut ? daysToExpiry(nextOut.expiration) : 0;
 
   return (
     <div>
       <div className="mt-4 flex gap-1 rounded-xl border border-border bg-surface p-1">
         {(
           [
-            { key: "open" as const, label: `Open · ${open.length}` },
+            { key: "open" as const, label: `Open · ${openCount}` },
             { key: "closed" as const, label: `Closed · ${closedCount}` },
           ]
         ).map((s) => (
@@ -173,29 +175,54 @@ export function StrategyTypeView({
         ) : (
           <>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <Stat label="Max profit" value={<Amt>{fmtMoney(sCredit)}</Amt>} sub={`${effectiveSpreads.length} spread${effectiveSpreads.length === 1 ? "" : "s"}`} />
-              <Stat label="Gain/Loss" value={<SimValue oldV={sPnlReal} newV={sPnl} signed />} sub="unrealized" />
-              <Stat label="Risk" value={<Amt>{fmtMoney(sRisk)}</Amt>} sub="max loss" />
-              <Stat
-                label="Opening yield"
-                value={fmtPct(sOpeningYield, 1)}
-                tone="pos"
-                sub={`${fmtPct(sOpeningAnn, 0)} annualized`}
-              />
+              <Stat label="Worth now" value={<SimValue oldV={netWorthReal} newV={netWorth} signed={netWorthReal < 0 || netWorth < 0} />} sub={`${openCount} open`} />
+              <Stat label="Gain/Loss" value={<SimValue oldV={rawPnl} newV={pnl} signed />} sub="unrealized" />
+              <Stat label="Most you can lose" value={<Amt>{fmtMoney(putsAtRisk(puts, spreads))}</Amt>} sub="from your entry prices" />
+              <Stat label="Next to expire" value={`${nextDays} day${nextDays === 1 ? "" : "s"}`} sub={nextOut ? `${nextOut.symbol} · ${nextOut.expiration}` : undefined} />
             </div>
             {sim && canSim && (
               <p className="mt-2 px-1 text-[10px] leading-snug text-amber-300/90">
                 Projected from the current underlying (after-hours) via Δ/Γ — estimates, not Schwab close values.
               </p>
             )}
-            <SpreadGroupCard title="Vertical Spreads" note="tap a column header to sort" spreads={sortedSpreads} emptyLabel={spreadEmpty} sort={sort} onSort={onSort} action={simToggle} realById={rawSpreadById} sim={sim && canSim} />
+            <PutMap groups={putGroups(puts, spreads, daysToExpiry)} />
+            {puts.length > 0 && (
+              <OpenGroupCard
+                title="Bought puts"
+                note="tap a column header to sort, or a row for details"
+                items={sortLeaps(puts, putSort)}
+                variant="long"
+                action={simToggle}
+                sort={putSort}
+                onSort={(key) => setPutSort((s) => nextSort(s, key, LEAP_DEFAULT_DIR))}
+                realById={rawById}
+                sim={sim && canSim}
+              />
+            )}
+            {bought.length > 0 && (
+              <SpreadGroupCard title="Bought spreads" note="you paid to open these" spreads={bought} sort={sort} onSort={onSort} action={puts.length === 0 ? simToggle : undefined} realById={rawSpreadById} sim={sim && canSim} />
+            )}
+            {sold.length > 0 && (
+              <SpreadGroupCard title="Sold spreads" note="you collected a credit to open these" spreads={sold} sort={sort} onSort={onSort} action={puts.length + bought.length === 0 ? simToggle : undefined} realById={rawSpreadById} sim={sim && canSim} />
+            )}
             {orphans.length > 0 && (
               <OpenGroupCard title="Unpaired legs" note="couldn't match into a spread" items={orphans} variant="long" />
             )}
           </>
         )
       ) : (
-        <ClosedStrategy kind={type} items={type === "covered" ? closedCovered : closedSpreads} initialMode={closedMode} initialMonths={closedMonths} initialUntil={closedUntil} />
+        <ClosedStrategy kind={type} items={type === "covered" ? closedCovered : [...closedPuts, ...closedSpreads]} initialMode={closedMode} initialMonths={closedMonths} initialUntil={closedUntil} />
+      )}
+
+      {type === "spread" && (
+        <Link href="/hedge" className="mt-3 block active:opacity-80">
+          <Card className="flex items-center justify-between px-4 py-3">
+            <span className="text-sm font-medium">
+              When to sell or roll each hedge <span className="font-normal text-muted">in the Hedge Desk</span>
+            </span>
+            <span className="text-muted">›</span>
+          </Card>
+        </Link>
       )}
 
       {/* Find new — jumps to the matching Research vehicle */}

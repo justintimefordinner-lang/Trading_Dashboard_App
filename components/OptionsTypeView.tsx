@@ -194,7 +194,6 @@ export function OptionsTypeView({
         ]
       : [
           { title: "LEAP Calls", note: "tap a column header to sort", items: sortLeaps(effectiveOpen.filter((o) => o.kind === "leap-call"), sort), variant: "long" as const, action: undefined, emptyLabel: undefined },
-          { title: "Hedges", note: "tap a column header to sort", items: sortLeaps(effectiveOpen.filter((o) => o.kind === "leap-put-hedge"), sort), variant: "long" as const, action: undefined, emptyLabel: undefined },
         ].filter((g) => g.items.length > 0);
 
   return (

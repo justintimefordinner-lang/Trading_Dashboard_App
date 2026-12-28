@@ -10,6 +10,7 @@ import {
   optionMarketValue,
   spreadRiskCapital,
 } from "./calc";
+import { isBoughtPut } from "./puts";
 
 export interface HoldingBreakout {
   key: string;
@@ -35,6 +36,7 @@ const STRAT_META: Record<string, { label: string; route: string }> = {
   stock: { label: "Stock", route: "/stocks" },
   csp: { label: "CSPs", route: "/options/csp" },
   leap: { label: "LEAPs", route: "/options/leap" },
+  put: { label: "Bought puts", route: "/options/spread" },
   spread: { label: "Spreads", route: "/options/spread" },
 };
 
@@ -53,7 +55,8 @@ export function computeHoldings(data: AccountData): HoldingRow[] {
   };
   for (const e of equities) if (!isCashEquivalent(e.symbol)) addCap(e.symbol, "stock", equityValue(e));
   for (const o of options) {
-    if (o.kind === "leap-call" || o.kind === "leap-put-hedge") addCap(o.symbol, "leap", optionMarketValue(o));
+    if (o.kind === "leap-call") addCap(o.symbol, "leap", optionMarketValue(o));
+    else if (isBoughtPut(o)) addCap(o.symbol, "put", optionMarketValue(o));
     else if (o.kind === "csp" && !isCashSettledIndex(o.symbol)) addCap(o.symbol, "csp", cspCollateral(o));
   }
   for (const sym of new Set(

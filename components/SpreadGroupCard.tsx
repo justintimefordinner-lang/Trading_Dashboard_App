@@ -51,7 +51,10 @@ export function SpreadGroupCard({
   realById?: Map<string, Spread>;
   sim?: boolean;
 }) {
-  const credit = spreads.reduce((s, x) => s + x.maxProfit, 0);
+  // Credit spreads: credit collected, less the cost to close. Debit spreads: what they are
+  // worth now, less what was paid. The page keeps the two kinds in separate groups.
+  const debit = spreads.length > 0 && spreads.every((x) => !x.isCredit);
+  const credit = spreads.reduce((s, x) => s + (x.isCredit ? x.maxProfit : -x.maxLoss), 0);
   const curValue = spreads.reduce((s, x) => s + x.netMark * 100 * x.qty, 0);
   const gain = credit - curValue;
 
@@ -85,19 +88,19 @@ export function SpreadGroupCard({
           ))}
           <div className="space-y-1 px-4 py-2.5 text-[11px]">
             <div className="flex items-center justify-between">
-              <span className="text-muted">Total credit collected</span>
+              <span className="text-muted">{debit ? "Paid to open" : "Total credit collected"}</span>
               <span className="tabular font-medium">
-                <Amt>{fmtMoney(credit)}</Amt>
+                <Amt>{fmtMoney(Math.abs(credit))}</Amt>
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-muted">− Current cost to close</span>
+              <span className="text-muted">{debit ? "Worth now" : "− Current cost to close"}</span>
               <span className="tabular font-medium">
-                −<Amt>{fmtMoney(curValue)}</Amt>
+                {debit ? "" : "−"}<Amt>{fmtMoney(debit ? -curValue : curValue)}</Amt>
               </span>
             </div>
             <div className="flex items-center justify-between border-t border-border pt-1">
-              <span className="font-medium">Realized gain if closed</span>
+              <span className="font-medium">{debit ? "Net change" : "Realized gain if closed"}</span>
               <span className={`tabular font-semibold ${gain >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
                 <Amt>{`${gain >= 0 ? "+" : "−"}${fmtMoney(Math.abs(gain))}`}</Amt>
               </span>
@@ -108,6 +111,9 @@ export function SpreadGroupCard({
     </div>
   );
 }
+
+/** The leg that defines the trade first: sold/bought on a credit spread, bought/sold on a debit. */
+const strikes = (sp: Spread) => (sp.isCredit ? `$${sp.shortStrike}/$${sp.longStrike}` : `$${sp.longStrike}/$${sp.shortStrike}`);
 
 function SpreadRow({ sp, real, sim }: { sp: Spread; real?: Spread; sim?: boolean }) {
   const [open, setOpen] = usePersistentState(`spreadrow:${sp.id}`, false);
@@ -123,7 +129,7 @@ function SpreadRow({ sp, real, sim }: { sp: Spread; real?: Spread; sim?: boolean
         <div className="min-w-0">
           <div className="flex items-center truncate font-semibold">{sp.symbol}<AccountTag label={sp.short.account} index={sp.short.accountIndex} /></div>
           <div className="truncate text-[10px] text-muted">
-            ${sp.shortStrike}/${sp.longStrike} · ×{sp.qty}
+            {strikes(sp)} · ×{sp.qty}
           </div>
         </div>
         <span className={`tabular text-right ${bbSigmaColor(sp.short.bbSigma)}`}>
@@ -152,9 +158,11 @@ function SpreadRow({ sp, real, sim }: { sp: Spread; real?: Spread; sim?: boolean
             {sp.underlyingPrice && sp.underlyingPrice > 0 ? `$${sp.underlyingPrice >= 100 ? Math.round(sp.underlyingPrice).toLocaleString() : sp.underlyingPrice.toFixed(2)}` : "—"}
           </div>
         </div>
-        <span className={`tabular justify-self-end rounded px-1 py-0.5 ${yrClass(sp.yr)}`}>
-          {(sp.yr * 100).toFixed(1)}%
-        </span>
+        {sp.isCredit ? (
+          <span className={`tabular justify-self-end rounded px-1 py-0.5 ${yrClass(sp.yr)}`}>{(sp.yr * 100).toFixed(1)}%</span>
+        ) : (
+          <span className="text-right text-muted" title="Yearly yield only applies to spreads you sold">—</span>
+        )}
       </button>
       {open && <SpreadDetail sp={sp} />}
     </div>
@@ -180,7 +188,7 @@ function SpreadDetail({ sp }: { sp: Spread }) {
   return (
     <div className="border-t border-border bg-surface-2/40 px-4 py-3">
       <dl className="space-y-1.5 text-xs">
-        <Row k="Structure" v={`$${sp.shortStrike} / $${sp.longStrike} ${sp.optionType} · ×${sp.qty}`} />
+        <Row k="Structure" v={`${strikes(sp)} ${sp.optionType} · ×${sp.qty}`} />
         <Row k="Type" v={typeLabel} />
         <Row k="Opened" v={sp.openedAt ? `${sp.openedAt} (${daysHeld}d ago)` : "—"} />
         <Row k="Expires" v={`${sp.expiration} (${sp.dte} DTE${termDays ? ` · ${termDays}d term` : ""} · ~${months}mo)`} />
@@ -192,8 +200,8 @@ function SpreadDetail({ sp }: { sp: Spread }) {
         <Row k="Max profit" v={<span className="text-emerald-400"><Amt>{fmtMoney(sp.maxProfit)}</Amt></span>} />
         <Row k="Max loss (risk)" v={<span className="text-rose-400"><Amt>{fmtMoney(sp.maxLoss)}</Amt></span>} />
         <Row
-          k="Cost to close now"
-          v={<><Amt>{fmtMoney(curValue)}</Amt> <span className="text-muted">(${sp.netMark.toFixed(2)}/sh)</span></>}
+          k={sp.isCredit ? "Cost to close now" : "Worth now"}
+          v={<><Amt>{fmtMoney(sp.isCredit ? curValue : -curValue)}</Amt> <span className="text-muted">(${(sp.isCredit ? sp.netMark : -sp.netMark).toFixed(2)}/sh)</span></>}
         />
         <Row
           k="P/L if closed now"
@@ -203,8 +211,8 @@ function SpreadDetail({ sp }: { sp: Spread }) {
             </span>
           }
         />
-        <Row k="Opening yield" v={`${(openingYield * 100).toFixed(1)}% of risk · ${fmtPct(openingAnn, 0)} annualized`} />
-        <Row k="Return on remaining" v={`${(sp.remainingYield * 100).toFixed(1)}% of risk · ${fmtPct(sp.yr, 0)} annualized`} />
+        {sp.isCredit && <Row k="Opening yield" v={`${(openingYield * 100).toFixed(1)}% of risk · ${fmtPct(openingAnn, 0)} annualized`} />}
+        {sp.isCredit && <Row k="Return on remaining" v={`${(sp.remainingYield * 100).toFixed(1)}% of risk · ${fmtPct(sp.yr, 0)} annualized`} />}
         <Row k="Breakeven" v={`$${sp.breakeven.toFixed(2)}`} />
         <Row
           k="To short strike"

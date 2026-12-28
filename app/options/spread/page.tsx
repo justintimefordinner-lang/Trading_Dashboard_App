@@ -9,12 +9,11 @@ import { getSnapshot } from "@/lib/snapshot";
 import { getSelectedAccount } from "@/lib/account";
 import { getClosedCovered } from "@/lib/covered-closed";
 import { getClosedSpreads } from "@/lib/spreads-closed";
+import { getClosedLeaps } from "@/lib/leaps-closed";
+import { countPutsAndSpreads, isPutOrSpread } from "@/lib/puts";
 import { parseClosedWindow } from "@/lib/date-range";
-import type { OptionPosition } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-
-const isSpread = (o: OptionPosition) => o.kind === "put-spread" || o.kind === "call-spread";
 
 export default async function OptionsSpreadPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; until?: string; symbol?: string }> }) {
   const feed = await appFeed(); // the data badge: next refresh, or Login needed / failed
@@ -25,19 +24,21 @@ export default async function OptionsSpreadPage({ searchParams }: { searchParams
   const sym = symbol?.toUpperCase();
   const closedCovered = (await getClosedCovered()).closed.filter((c) => !sym || c.symbol.toUpperCase() === sym);
   const closedSpreads = (await getClosedSpreads()).closed.filter((c) => !sym || c.symbol.toUpperCase() === sym);
-  const allSpreads = data.options.filter(isSpread);
-  const tickers = [...new Set(allSpreads.map((o) => o.symbol.toUpperCase()))].sort();
-  const open = allSpreads.filter((o) => !sym || o.symbol.toUpperCase() === sym);
+  // Closed bought puts live in the LEAP file (it holds every long option); they belong here.
+  const closedPuts = (await getClosedLeaps()).closed.filter((c) => c.optionType === "put" && (!sym || c.symbol.toUpperCase() === sym));
+  const allOpen = data.options.filter(isPutOrSpread);
+  const tickers = [...new Set(allOpen.map((o) => o.symbol.toUpperCase()))].sort();
+  const open = allOpen.filter((o) => !sym || o.symbol.toUpperCase() === sym);
 
   return (
     <main className="px-4">
       <ShowAmounts>
         <PageHeader
-          title="Spreads"
+          title="Puts & Spreads"
           subtitle={
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <AccountSwitcher accounts={snap.accounts} selectedId={id} />
-              <span>· {open.length} legs open</span>
+              <span>· {countPutsAndSpreads(open)} open</span>
               <DataRefresh status={feed} />
             </span>
           }
@@ -49,6 +50,7 @@ export default async function OptionsSpreadPage({ searchParams }: { searchParams
           open={open}
           closedCovered={closedCovered}
           closedSpreads={closedSpreads}
+          closedPuts={closedPuts}
           initialStatus={view === "closed" ? "closed" : "open"}
           statusFromUrl={view === "open" || view === "closed"}
           closedMode={closedMode}

@@ -14,7 +14,8 @@ import type { OptionPosition } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const isLeap = (o: OptionPosition) => o.kind === "leap-call" || o.kind === "leap-put-hedge";
+// Bought puts are on the Puts & Spreads page.
+const isLeap = (o: OptionPosition) => o.kind === "leap-call";
 
 export default async function OptionsLeapPage({ searchParams }: { searchParams: Promise<{ view?: string; range?: string; months?: string; until?: string; symbol?: string }> }) {
   const feed = await appFeed(); // the data badge: next refresh, or Login needed / failed
@@ -27,7 +28,7 @@ export default async function OptionsLeapPage({ searchParams }: { searchParams: 
   const tickers = [...new Set(allLeaps.map((o) => o.symbol.toUpperCase()))].sort();
   const open = allLeaps.filter((o) => !sym || o.symbol.toUpperCase() === sym);
   const closedCsps = (await getClosedCsps()).closed.filter((c) => !sym || c.symbol.toUpperCase() === sym);
-  const closedLeaps = (await getClosedLeaps()).closed.filter((c) => !sym || c.symbol.toUpperCase() === sym);
+  const closedLeaps = (await getClosedLeaps()).closed.filter((c) => c.optionType === "call" && (!sym || c.symbol.toUpperCase() === sym));
 
   return (
     <main className="px-4">
