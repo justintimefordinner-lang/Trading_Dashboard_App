@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { Card, PageHeader, SectionTitle, Pill } from "@/components/ui";
+import { DeskCard } from "@/components/DeskCard";
 import { ResearchView } from "@/components/ResearchView";
 import { SensaSiteLinks } from "@/components/SensaLinks";
 import { SENSA_URL } from "@/lib/sensa";
@@ -207,6 +209,11 @@ export default async function ResearchPage({
           </Card>
         </Link>
       )}
+
+      {/* Spread Desk — only when its optional container answers on this stack's network. */}
+      <Suspense fallback={null}>
+        <DeskCard />
+      </Suspense>
 
       {/* Sensa Market — the research site's own screens, as outbound links (no login, no fetch).
           Per-name pages (chains, Greeks, flow, CSP builder) sit on Chart a Ticker and on each Quant pick. */}
