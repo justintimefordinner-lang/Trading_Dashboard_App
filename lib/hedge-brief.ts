@@ -108,7 +108,7 @@ export function hedgeBrief(r: HedgeReading, previousSetting: string | null = nul
   const moved = previousSetting && previousSetting !== r.live && isSetting(previousSetting) ? `, moved from ${SETTING_LABEL[previousSetting]}` : "";
   const votes = r.dial.signals.map((s) => `${s.label} ${s.reading}${s.setting ? ` (${SETTING_LABEL[s.setting]})` : ""}`).join("; ");
   const gap = r.dial.gap != null ? ` VXN − VIX gap ${r.dial.gap.toFixed(1)}, so the tech-only flag is ${r.dial.techOnly ? "on" : "off"}.` : "";
-  const dial = `Dial: ${label.toUpperCase()}${moved}. ${votes}. ${r.dial.agree} of ${r.dial.read} read ${label} or worse.${gap}`;
+  const dial = `Dial: ${label.toUpperCase()}${moved}. ${votes}. ${r.dial.agree} of ${r.dial.read} read ${label} or worse.${r.dial.tie ? ` That is a tie between ${SETTING_LABEL[r.dial.tie[0]]} and ${SETTING_LABEL[r.dial.tie[1]]}, which leaves the dial at its last logged setting.` : ""}${gap}`;
 
   const orders: BriefOrder[] = r.lots.map((l) => lotOrder(l, r.rolls[l.id]));
   for (const f of r.flags) orders.push({ verb: "SELL", text: `Account rule: ${f}` });

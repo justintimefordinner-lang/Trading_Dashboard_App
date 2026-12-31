@@ -37,6 +37,7 @@ export interface HedgeReadingInput {
   closedSpreads: ClosedSpread[];
   sim?: HedgeSetting | null; // preview the budget, the plan and the ceiling as another setting
   today?: Date;
+  last?: string | null; // the setting on the last log line before today; a tie leaves the dial there
 }
 
 export async function hedgeReading(i: HedgeReadingInput) {
@@ -63,7 +64,7 @@ export async function hedgeReading(i: HedgeReadingInput) {
   const vxNext = manualVx ? manualVx.next : desk.vxNext;
   const curveFrom: "hand" | "futures" | "options" | null = manualVx ? "hand" : desk.curveFrom;
 
-  const dial = readDial({ vxn, vix, vxFront, vxNext, vix3m, drawdown });
+  const dial = readDial({ vxn, vix, vxFront, vxNext, vix3m, drawdown, last: i.last });
   const live = dial.setting;
   const setting = sim ?? live;
   // The closed trades tell the book what has already been sold of a hedge still open.
@@ -72,7 +73,7 @@ export async function hedgeReading(i: HedgeReadingInput) {
   const spend = hedgeSpend(lots, i.closedLongs, i.closedSpreads, today, new Set(settings.notHedges?.[id] ?? []));
   const closedCounted = spend.closed.filter((h) => h.counted);
   const zone = vxnZone(vxn);
-  const exposure = realExposure(data, exposureCeiling(sim ? null : vxn, setting), lots);
+  const exposure = realExposure(data, exposureCeiling(setting), lots);
   const flags = bookFlags(lots, total, high);
   const cover = hedgeCover(lots, exposure, total, high);
   const budget = setting ? hedgeBudget(setting, total, lots, spend) : null;

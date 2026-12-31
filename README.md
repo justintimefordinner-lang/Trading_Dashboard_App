@@ -34,7 +34,8 @@ built-in demo dataset, so you can explore the whole UI immediately.
   It is laid out in tabs (brief and dial, positions and account, open hedges, market data, daily
   log, rules). Simulate previews the budget, the plan and the ceiling on any of the four settings.
   An account's high-water mark and the two VIX futures can be set by hand, and a daily log keeps one
-  line per day with a note for what was bought and sold
+  line per day with a note for what was bought and sold. A "How I'm positioned" card sets the cash reserve against
+  the VXN cash guide beside the hedges' worth and cost, and draws it as a picture to save
 - **Chart a Ticker** — on-demand 2-year daily chart for any symbol: candles, Bollinger Bands,
   50/200-day SMA with golden/death cross markers, MACD and RSI panes, plus call/put walls (any
   ticker with Sensa Market connected; names you hold without it). Bars come from Sensa Market when connected,
