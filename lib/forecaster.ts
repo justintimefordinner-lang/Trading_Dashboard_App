@@ -2,8 +2,10 @@
 //
 // Fetched only when someone asks for a ticker, and held in memory for a few hours:
 // Forecaster's terms are for personal use, so nothing is written to disk and there
-// is no sweep over a list. Server-only.
+// is no sweep over a list. The chart's share price is the one thing from elsewhere:
+// ten years is one request at Yahoo Finance and ten at Forecaster. Server-only.
 import { FORECASTER_MCP_URL, forecasterAccessToken } from "./forecaster-auth";
+import { fetchYahooWeekly } from "./yahoo-bars";
 import { SensaMcp, SensaRefused, type Row } from "./sensa-mcp";
 
 export interface PeriodFigures {
@@ -20,6 +22,18 @@ export interface FairMethod {
   used: boolean;
   note: string | null;
 }
+export interface ChartPoint {
+  day: string; // YYYY-MM-DD
+  value: number;
+}
+/** Lines for the chart, each oldest first. Money figures are 12-month totals. */
+export interface CompanyChartData {
+  price: ChartPoint[];
+  sales: ChartPoint[];
+  netIncome: ChartPoint[];
+  freeCashFlow: ChartPoint[];
+  pe: ChartPoint[];
+}
 export interface CompanyCheck {
   symbol: string;
   name: string;
@@ -29,6 +43,7 @@ export interface CompanyCheck {
   price: number | null; // the last close Forecaster holds
   marketCap: number | null;
   years: PeriodFigures[]; // oldest first
+  chart: CompanyChartData;
   ttm: PeriodFigures | null;
   pe: number | null; // trailing 12 months
   peForward: number | null; // analysts' consensus
@@ -89,12 +104,39 @@ const sum = (rows: Row[], key: string): number | null => {
   return total;
 };
 
-/** Four quarters that really are the last year, not four rows with a hole in them. */
-function lastFour(rows: Row[]): Row[] {
-  const four = rows.slice(0, 4);
+/** Four quarters in a row from `start`, or nothing when there is a hole in them. */
+function fourFrom(rows: Row[], start = 0): Row[] {
+  const four = rows.slice(start, start + 4);
   if (four.length < 4) return [];
   const days = (Date.parse(String(four[0].date)) - Date.parse(String(four[3].date))) / 86_400_000;
   return days > 250 && days < 300 ? four : [];
+}
+
+/** The 12 months to each quarter's end. A company that reports twice a year has no
+ *  such run of quarters, so its fiscal years are used. */
+function yearTotals(quarters: Row[], years: Row[], key: string): ChartPoint[] {
+  const out: ChartPoint[] = [];
+  for (let i = quarters.length - 4; i >= 0; i--) {
+    const total = sum(fourFrom(quarters, i), key);
+    if (total != null) out.push({ day: String(quarters[i].date).slice(0, 10), value: total });
+  }
+  if (out.length) return out;
+  return years.flatMap((r) => (num(r[key]) == null ? [] : [{ day: String(r.date).slice(0, 10), value: num(r[key]) as number }])).reverse();
+}
+
+/** P/E at each quarter's end, year ends before the quarters begin, then today's.
+ *  A loss has no P/E and leaves the line out. */
+function peLine(quarters: Row[], years: Row[], today: number | null): ChartPoint[] {
+  const point = (r: Row): ChartPoint[] => {
+    const v = num(r.priceEarningsRatio);
+    return v != null && v > 0 ? [{ day: String(r.date).slice(0, 10), value: v }] : [];
+  };
+  const q = quarters.flatMap(point);
+  const start = quarters.length ? String(quarters[0].date).slice(0, 10) : "9999";
+  const line = [...years.filter((r) => r.isTTM !== true).flatMap(point).filter((p) => p.day < start), ...q];
+  const now = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  if (today != null && today > 0 && line.every((p) => p.day < now)) line.push({ day: now, value: today });
+  return line;
 }
 
 async function load(symbol: string, token: string): Promise<CheckResult> {
@@ -110,18 +152,21 @@ async function load(symbol: string, token: string): Promise<CheckResult> {
   if (id.hasFundamentals === false) return { kind: "none", name };
 
   const statement = async (which: string, period: string, limit: number) => list(await ask("get_financial_statements", { symbol: ticker, statement: which, period, limit }));
-  const [ranking, ratios, income, cashFlow, incomeQ, cashFlowQ, balanceQ] = await Promise.all([
+  const optional = (err: unknown) => {
+    if (err instanceof SensaRefused) throw err;
+    return null;
+  };
+  const [ranking, ratios, ratiosQ, income, cashFlow, incomeQ, cashFlowQ, balanceQ, price] = await Promise.all([
     ask("get_ranking_metrics", { symbol: ticker, exchangeShortName: id.exchangeShortName }),
     // A recent listing can have statements and no ratios yet; the page copes without them.
-    ask("get_stock_ratios", { symbol: ticker, groups: ["valuation", "forwardValuation"], limit: 6 }).catch((err) => {
-      if (err instanceof SensaRefused) throw err;
-      return null;
-    }),
+    ask("get_stock_ratios", { symbol: ticker, groups: ["valuation", "forwardValuation"], limit: 11 }).catch(optional),
+    ask("get_stock_ratios", { symbol: ticker, groups: ["valuation"], period: "quarter", limit: 40 }).catch(optional),
     statement("income", "annual", 5),
     statement("cash_flow", "annual", 5),
-    statement("income", "quarter", 4),
-    statement("cash_flow", "quarter", 4),
+    statement("income", "quarter", 40),
+    statement("cash_flow", "quarter", 40),
     statement("balance_sheet", "quarter", 1),
+    fetchYahooWeekly(ticker).catch(() => []),
   ]);
   if (!income.length && !incomeQ.length) return { kind: "none", name };
 
@@ -138,8 +183,8 @@ async function load(symbol: string, token: string): Promise<CheckResult> {
     }))
     .reverse();
 
-  const iq = lastFour(incomeQ);
-  const cq = lastFour(cashFlowQ);
+  const iq = fourFrom(incomeQ);
+  const cq = fourFrom(cashFlowQ);
   const ttm: PeriodFigures | null = iq.length
     ? {
         label: "Last 12 mo",
@@ -184,9 +229,16 @@ async function load(symbol: string, token: string): Promise<CheckResult> {
     marketCap: num(m.marketCap),
     years,
     ttm,
+    chart: {
+      price,
+      sales: yearTotals(incomeQ, income, "revenue"),
+      netIncome: yearTotals(incomeQ, income, "netIncome"),
+      freeCashFlow: yearTotals(cashFlowQ, cashFlow, "freeCashFlow"),
+      pe: peLine(list(obj(obj(ratiosQ).valuation).quarter), valuation, pe),
+    },
     pe,
     peForward: num(forward.priceEarningsForwardRatio),
-    peHistory: valuation.filter((r) => r.isTTM !== true).map((r) => ({ label: String(r.fiscalYear ?? String(r.date).slice(0, 4)), pe: num(r.priceEarningsRatio) })),
+    peHistory: valuation.filter((r) => r.isTTM !== true).slice(-5).map((r) => ({ label: String(r.fiscalYear ?? String(r.date).slice(0, 4)), pe: num(r.priceEarningsRatio) })),
     pePlain,
     otherIncomeShare,
     cash: num(balance.cashAndShortTermInvestments),

@@ -1,39 +1,33 @@
 // One company on a page: what it sells, earns and keeps, what it owes, and what
-// Forecaster calculates it is worth. Server component, no client code.
+// Forecaster calculates it is worth. Server component; only the chart is client code.
 import type { ReactNode } from "react";
 import { Card, SectionTitle, Stat } from "@/components/ui";
-import type { CompanyCheck, PeriodFigures } from "@/lib/forecaster";
+import { CompanyChart } from "@/components/CompanyChart";
+import { big, mult, px } from "@/lib/company-format";
+import type { CompanyCheck } from "@/lib/forecaster";
 
-const DASH = "—";
-
-function big(v: number | null, cur: string): string {
-  if (v == null) return DASH;
-  const a = Math.abs(v);
-  const [d, u] = a >= 1e12 ? [1e12, "T"] : a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : [1e3, "K"];
-  const n = a / d;
-  return `${v < 0 ? "−" : ""}${cur === "USD" ? "$" : `${cur} `}${n.toFixed(n >= 100 ? 0 : 1)}${u}`;
-}
-const px = (v: number | null, cur: string) => (v == null ? DASH : `${cur === "USD" ? "$" : `${cur} `}${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const pct = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(0)}%`;
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const mult = (v: number | null) => (v == null ? DASH : v <= 0 ? "Loss" : v.toFixed(1));
 
-type Key = "sales" | "netIncome" | "freeCashFlow";
+interface Bar {
+  label: string;
+  v: number | null;
+}
 
-function Bars({ title, rows, k, cur }: { title: string; rows: PeriodFigures[]; k: Key; cur: string }) {
-  const vals = rows.map((r) => r[k]);
+function Bars({ title, rows, show, change = true }: { title: string; rows: Bar[]; show: (v: number | null) => string; change?: boolean }) {
+  const vals = rows.map((r) => r.v);
   const hi = Math.max(0, ...vals.map((v) => v ?? 0));
   const lo = Math.min(0, ...vals.map((v) => v ?? 0));
   const span = hi - lo || 1;
   const last = rows[rows.length - 1];
   const prev = rows[rows.length - 2];
-  const a = last?.[k];
-  const b = prev?.[k];
+  const a = last?.v;
+  const b = prev?.v;
   return (
     <Card className="px-4 py-3">
       <div className="flex items-baseline justify-between gap-2">
         <div className="text-sm font-semibold">{title}</div>
-        {a != null && b != null && b > 0 && (
+        {change && a != null && b != null && b > 0 && (
           <div className="tabular text-[11px] text-muted">
             {pct(a / b - 1)} vs {prev.label}
           </div>
@@ -41,10 +35,10 @@ function Bars({ title, rows, k, cur }: { title: string; rows: PeriodFigures[]; k
       </div>
       <div className="mt-3 flex gap-2">
         {rows.map((r) => {
-          const v = r[k];
+          const v = r.v;
           return (
             <div key={r.label} className="min-w-0 flex-1 text-center">
-              <div className={`tabular truncate text-[10px] ${v != null && v < 0 ? "text-rose-300" : "text-text"}`}>{big(v, cur)}</div>
+              <div className={`tabular truncate text-[10px] ${v != null && v < 0 ? "text-rose-300" : "text-text"}`}>{show(v)}</div>
               <div className="relative mt-1 h-20">
                 {lo < 0 && <div className="absolute inset-x-0 border-t border-border" style={{ top: `${(hi / span) * 100}%` }} />}
                 {v != null && (
@@ -76,6 +70,7 @@ export function CompanyCheckView({ c }: { c: CompanyCheck }) {
   const values = c.methods.filter((m) => m.used && m.value != null).map((m) => m.value as number);
   const spread = values.length > 1 ? { lo: Math.min(...values), hi: Math.max(...values) } : null;
   const net = c.cash != null && c.debt != null ? c.cash - c.debt : null;
+  const money = (v: number | null) => big(v, c.reportCurrency);
   const financial = c.sector === "Financial Services";
 
   return (
@@ -83,10 +78,13 @@ export function CompanyCheckView({ c }: { c: CompanyCheck }) {
       <div className="mt-4 px-1">
         <div className="text-lg font-semibold">{c.name}</div>
         <div className="text-xs text-muted">
-          {c.symbol} · {px(c.price, c.priceCurrency)} last close{c.marketCap != null && ` · worth ${big(c.marketCap, c.priceCurrency)}`}
+          {c.symbol} · {px(c.price, c.priceCurrency)} at Forecaster&apos;s last update{c.marketCap != null && ` · worth ${big(c.marketCap, c.priceCurrency)}`}
           {c.sector && ` · ${c.sector}`}
         </div>
       </div>
+
+      <SectionTitle>Price against the business</SectionTitle>
+      <CompanyChart data={c.chart} priceCurrency={c.priceCurrency} reportCurrency={c.reportCurrency} />
 
       <SectionTitle>Calculated value</SectionTitle>
       <Card className="px-4 py-3">
@@ -154,15 +152,15 @@ export function CompanyCheckView({ c }: { c: CompanyCheck }) {
           rest was spent on things like equipment and buildings, or never arrived as cash.
         </Note>
       )}
-      {c.peHistory.some((p) => p.pe != null) && (
-        <p className="mt-2 px-1 text-[11px] text-muted">P/E at past year ends: {c.peHistory.map((p) => `${p.label} ${mult(p.pe)}`).join(" · ")}</p>
-      )}
 
-      <SectionTitle>Sales, profit and cash</SectionTitle>
+      <SectionTitle>Year by year</SectionTitle>
       <div className="space-y-2">
-        <Bars title="Sales" rows={rows} k="sales" cur={c.reportCurrency} />
-        <Bars title="Net income" rows={rows} k="netIncome" cur={c.reportCurrency} />
-        <Bars title="Free cash flow" rows={rows} k="freeCashFlow" cur={c.reportCurrency} />
+        <Bars title="Sales" rows={rows.map((r) => ({ label: r.label, v: r.sales }))} show={money} />
+        <Bars title="Net income" rows={rows.map((r) => ({ label: r.label, v: r.netIncome }))} show={money} />
+        <Bars title="Free cash flow" rows={rows.map((r) => ({ label: r.label, v: r.freeCashFlow }))} show={money} />
+        {c.peHistory.some((p) => p.pe != null) && (
+          <Bars title="P/E at year end" rows={[...c.peHistory.map((p) => ({ label: p.label, v: p.pe })), { label: "Now", v: c.pe }]} show={mult} change={false} />
+        )}
       </div>
       {financial && <p className="mt-2 px-1 text-[11px] text-muted">For banks, brokers and insurers, cash, debt and free cash flow include customers&apos; money and say less.</p>}
 
@@ -178,7 +176,7 @@ export function CompanyCheckView({ c }: { c: CompanyCheck }) {
       )}
 
       <p className="mt-4 px-1 text-[11px] leading-relaxed text-muted">
-        Figures and fair values from Forecaster{latest?.end && `, through ${day(latest.end)}`}. A fair value is a calculation, not a forecast. For your personal use only.
+        Figures and fair values from Forecaster{latest?.end && `, through ${day(latest.end)}`}; share price history from Yahoo Finance. A fair value is a calculation, not a forecast. For your personal use only.
       </p>
     </>
   );

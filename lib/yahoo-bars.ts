@@ -77,3 +77,24 @@ export async function fetchYahooBars(symbol: string): Promise<YahooBars> {
     spotPrice: r.meta?.regularMarketPrice ?? null,
   };
 }
+
+/** Ten years of weekly closes (split-adjusted), oldest first; empty when Yahoo has none. */
+export async function fetchYahooWeekly(symbol: string): Promise<{ day: string; value: number }[]> {
+  // A share class is a dash at Yahoo (BRK-B); a foreign exchange keeps its dot (0036.HK).
+  const yf = symbol.replace(/\.([A-C])$/, "-$1");
+  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yf)}?range=10y&interval=1wk`, {
+    headers: { "User-Agent": "Mozilla/5.0 (portfolio-dashboard chart)", Accept: "application/json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) return [];
+  const r = ((await res.json()) as YahooChart).chart?.result?.[0];
+  const close = r?.indicators?.quote?.[0]?.close ?? [];
+  const tz = r?.meta?.exchangeTimezoneName || "America/New_York";
+  const byDay = new Map<string, number>();
+  (r?.timestamp ?? []).forEach((t, i) => {
+    const c = close[i];
+    if (c != null) byDay.set(toDateInZone(t, tz), c);
+  });
+  return [...byDay].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, value]) => ({ day, value }));
+}

@@ -53,7 +53,8 @@ built-in demo dataset, so you can explore the whole UI immediately.
   (Yahoo remains the fallback). When the bridge stops writing because the Schwab sign-in lapsed, VIX, VXN,
   Research prices and the Hedge Desk's chains carry on from Sensa and each page says so
 - **Company check** — optional, with your own Forecaster account connected in Settings (same paste flow): type a
-  ticker for sales, net income and free cash flow by year and over the last 12 months, P/E, cash, debt and
+  ticker for its share price with sales, net income, free cash flow and P/E drawn over it (10 years), the same by
+  year, cash, debt and
   Forecaster's fair value by method against the latest close. One company at a time, only when you ask; answers
   are kept in memory for a few hours and never written to disk
 - **Sensa Market links** — outbound links (new tab, no login, nothing fetched) into
