@@ -6,6 +6,7 @@
 import { useState, type ReactNode } from "react";
 import { setIvSkew } from "@/lib/simConfig";
 import { SchwabConnect } from "@/components/SchwabConnect";
+import { ForecasterConnect } from "@/components/ForecasterConnect";
 import { SensaConnect } from "@/components/SensaConnect";
 import { LayoutToggle } from "@/components/LayoutToggle";
 import { ManualPositions } from "@/components/ManualPositions";
@@ -249,6 +250,9 @@ export function SettingsForm({
       ))}
       <MenuItem title="Sensa Market connection" subtitle="Optional · option chains and the VIX curve for the Hedge Desk">
         <SensaConnect />
+      </MenuItem>
+      <MenuItem title="Forecaster connection" subtitle="Optional · company financials and fair value for Company check">
+        <ForecasterConnect />
       </MenuItem>
       <MenuItem
         title="Combine views"

@@ -24,15 +24,20 @@ export interface SensaTool {
 }
 
 export class SensaRefused extends Error {
-  constructor() {
-    super("Sensa Market refused the saved sign-in.");
+  constructor(label = "Sensa Market") {
+    super(`${label} refused the saved sign-in.`);
   }
 }
 
 export class SensaMcp {
   private session: string | null = null;
   private nextId = 1;
-  constructor(private readonly token: string) {}
+  constructor(
+    private readonly token: string,
+    // Another MCP server speaks the same protocol (see lib/forecaster.ts).
+    private readonly url: string = SENSA_MCP_URL,
+    private readonly label: string = "Sensa Market",
+  ) {}
 
   private async post(method: string, params: unknown, notify = false): Promise<Row> {
     const body: Row = { jsonrpc: "2.0", method };
@@ -45,9 +50,9 @@ export class SensaMcp {
       "MCP-Protocol-Version": PROTOCOL,
     };
     if (this.session) headers["Mcp-Session-Id"] = this.session;
-    const res = await fetch(SENSA_MCP_URL, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(90_000) });
-    if (res.status === 401) throw new SensaRefused();
-    if (!res.ok) throw new Error(`Sensa Market answered ${res.status}.`);
+    const res = await fetch(this.url, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(90_000) });
+    if (res.status === 401) throw new SensaRefused(this.label);
+    if (!res.ok) throw new Error(`${this.label} answered ${res.status}.`);
     const session = res.headers.get("mcp-session-id");
     if (session) this.session = session;
     if (notify) return {};
@@ -76,7 +81,7 @@ export class SensaMcp {
 
   async open(): Promise<void> {
     const opened = await this.post("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "portfolio-dashboard", version: "1" } });
-    if (!("result" in opened)) throw new Error("Sensa Market did not open a session.");
+    if (!("result" in opened)) throw new Error(`${this.label} did not open a session.`);
     await this.post("notifications/initialized", undefined, true);
   }
 
@@ -106,7 +111,7 @@ export class SensaMcp {
 
   async call(name: string, args: Row): Promise<ToolAnswer> {
     const result = await this.callRaw(name, args);
-    if (result.isError) throw new Error(`${name} failed at Sensa Market.`);
+    if (result.isError) throw new Error(`${name} failed at ${this.label}.`);
     let text = "";
     for (const part of Array.isArray(result.content) ? (result.content as Row[]) : []) {
       if (part && part.type === "text" && typeof part.text === "string") {
