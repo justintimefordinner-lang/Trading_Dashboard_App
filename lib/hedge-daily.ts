@@ -103,7 +103,6 @@ async function runOnce(due: HedgeRunKey[]): Promise<HedgeDailyStatus> {
     if (!data) continue;
     try {
       const view = new Set([a.id]);
-      const previous = readHedgeLog(a.id).find((l) => l.date < day)?.setting ?? null;
       const reading = await hedgeReading({
         id: a.id,
         data,
@@ -111,8 +110,8 @@ async function runOnce(due: HedgeRunKey[]): Promise<HedgeDailyStatus> {
         closedLongs: readClosedFor<ClosedLeap>("leaps-closed.json", { meta: NO_META, closed: [] }, view).closed,
         closedSpreads: readClosedFor<ClosedSpread>("spreads-closed.json", { meta: NO_META, closed: [] }, view).closed,
         today: now,
-        last: previous,
       });
+      const previous = readHedgeLog(a.id).find((l) => l.date < day)?.setting ?? null;
       const line = hedgeLogLine(reading, a.id);
       if (line) recordHedgeLog({ ...line, auto: true });
       const needs = hedgeNeeds(reading, previous);

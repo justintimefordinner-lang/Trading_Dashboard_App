@@ -36,7 +36,6 @@ import {
   BOOK_CAP,
   BUDGET,
   CATCH_UP,
-  CEILING,
   CLIPS,
   CRASH_FALL,
   CRASH_VIX,
@@ -117,21 +116,21 @@ const WHAT_WE_BUY: { setting: HedgeSetting; main: string; crash: string; skip: s
   {
     setting: "calm",
     main: "QQQ puts 2–3 months out, 10–12% below the market. The same on SMH, 15–18% below.",
-    crash: "A VIX 20/35 call spread while VIX futures are under 19, unless the VXN − VIX gap is over 8.",
+    crash: "A VIX call spread while VIX futures are under 19.",
     skip: "QQQ put over 1.4% of QQQ's price. SMH put over 2.8% of SMH's price. VIX spread over $1.50.",
     when: "A third of the budget on each of three Fridays. Extra any week VIX closes under 15.",
   },
   {
     setting: "uneasy",
-    main: "QQQ put spreads 6–8 weeks out: buy a put 1% below the market, sell one 7% below. On SMH, buy 1% below and sell 14% below.",
-    crash: "One far QQQ put, 12% below the market. A VIX 25/45 call spread too, unless the VXN − VIX gap is over 8.",
-    skip: "QQQ spread over 2.1% of QQQ's price. SMH spread over 4.2% of SMH's price. Either one over $16. VIX spread over $2.25.",
+    main: "QQQ put spreads 6–8 weeks out: buy a put 1% below the market, sell one 7% below. On SMH, buy 1% below and sell 10% below.",
+    crash: "One far QQQ put plus a VIX call spread, while the VXN − VIX gap is under 8.",
+    skip: "QQQ spread over 2.1% of QQQ's price. SMH spread over 4.2% of SMH's price. VIX spread over $2.25.",
     when: "Two halves, 2–3 days apart. Never on a day VIX or VXN is up more than 15%.",
   },
   {
     setting: "stressed",
     main: "Keep the put spreads already on and the last 40% of the far puts bought in Calm. New money only into a crisis spread, 6–10 weeks out: buy a put 10% below, sell one 20% below.",
-    crash: "Nothing new. Sell 30% of any far put, or half of any VIX spread, that has doubled.",
+    crash: "A VIX call spread only while VIX futures are under 27. Sell 30% of any far put, or half of any VIX spread, that has doubled.",
     skip: "Any spread over $16. Crisis spread over 0.8% of QQQ's price, or 1.6% of SMH's.",
     when: "Any day the crisis spread is under its skip line, up days included. A green day is preferred, because the same hedge costs less when the market is up. Two halves 2–3 days apart; a third piece only on a 3%+ down day or a new low (QQQ, or SMH for the SMH spread, closing below its lowest close since the selloff began). Never on a day VIX or VXN is up more than 15%.",
   },
@@ -139,7 +138,7 @@ const WHAT_WE_BUY: { setting: HedgeSetting; main: string; crash: string; skip: s
     setting: "crisis",
     main: "Nothing new.",
     crash: "A 1–2 week put 3–5% below the market, as a floor while the other hedges are being sold.",
-    skip: "Floor put over 1% of the price for each week it runs.",
+    skip: "Weekly put over 1% of the price.",
     when: "Sell hedges into the spike. New cash goes to work per the cash sheet.",
   },
 ];
@@ -147,16 +146,15 @@ const WHAT_WE_BUY: { setting: HedgeSetting; main: string; crash: string; skip: s
 const DESK_NUMBERS: [string, string][] = [
   ["Exit: put spread", "Sell half when it is worth 2× what it cost. Sell all at 80% of its width, or when VIX closes at 40 or above."],
   ["Exit: far put", "Sell 30% at 2× cost and 30% at 4×. The last 40% is the emergency clip: it is not sold until VIX has reached 40, and from there the exit is a judgment call. If VIX never gets there, roll it at 30 days to expiry. The dial reaching Crisis does not by itself sell the clip."],
-  ["Exit: floor put", "Sell half at 2× cost. Sell all at 4× cost, or at VIX 40 or above. Otherwise it runs out; it is never rolled."],
-  ["Exit: VIX call spread", "Sell half at 2× cost. Sell all at 80% of its width, or at VIX 40 or above. Always out by the Friday before its settlement Wednesday."],
+  ["Exit: VIX call spread", "Sell half at 2× cost. Sell all at VIX 40 or above. Always out by the Friday before its settlement Wednesday."],
   ["Account-based exits", "Hedges up 2.5% of the account: sell half of each spread. Hedges have covered a quarter of the loss: sell half of the book, keep half."],
   ["Roll", "A spread or put that is paying with 10 days to expiry is rolled to a similar one further out. One that is near worthless is left to expire."],
-  ["QQQ / SMH split", "Half and half by dollars. 60% QQQ and 40% SMH when the VXN − VIX gap is over 8. SMH insurance costs about twice QQQ's, so SMH gets spreads."],
+  ["QQQ / SMH split", "Half and half by dollars. 60% SMH and 40% QQQ when the VXN − VIX gap is over 8. SMH insurance costs about twice QQQ's, so SMH gets spreads."],
   ["Clip timing", "Two halves 2–3 days apart. Calm keeps its own pacing: a third of the budget on each of three Fridays, with extra any week VIX closes under 15. Any day the hedge is under its skip line, up days included: green days are preferred, because the same hedge costs less when the market is up. That sits alongside Calm's pacing, not in place of it. A third piece only on a 3%+ down day or a new low. A new low is QQQ, or SMH for an SMH hedge, closing below its lowest close since the current selloff began: not a 52-week low, and not the account value. In every setting, never on a day VIX or VXN is up more than 15%: buying on any day does not lift that. Work orders from 7:00 a.m. Pacific, not at the open."],
   ["Limit prices", "Buy at the mid plus a third of the bid-ask spread. Sell at the mid minus a third. Never chase."],
   ["After a sale", "Half of every profit funds the next round; half stays in cash as protection already collected. It is not spent the same week on more insurance at panic prices. Buy again only on a new low, or when the dial moves back to Calm or Uneasy."],
   ["Stock-equivalents", "A sold put counts as about 30% of the stock (its delta when known). A LEAPS call counts as about 75%. A leveraged fund counts at its leverage."],
-  ["Ceilings and caps", "Real exposure: 80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge cost: 5% of the account a year, a hard stop until January. It is counted as what hedging has cost: premium paid for the hedges still open, plus what the closed ones lost between them. A hedge still open on January 1 carries into the new year at its cost. (The playbook words its budget as premium paid; this desk counts the net cost, at the owner's choice.) Premium at risk in the whole hedge book: 3% of the account at any time."],
+  ["Ceilings and caps", "Real exposure: 70–80% in Calm, 95% in Uneasy, 100% in Stressed and Crisis. Hedge cost: 5% of the account a year, a hard stop until January. It is counted as what hedging has cost: premium paid for the hedges still open, plus what the closed ones lost between them. (The playbook words its budget as premium paid; this desk counts the net cost, at the owner's choice.) Premium at risk in the whole hedge book: 3% of the account at any time."],
 ];
 
 const WHEEL_RULES: string[] = [
@@ -224,9 +222,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
   const [closedLongs, closedSpreads] = await Promise.all([getClosedLeaps(), getClosedSpreads()]);
   // Everything the page shows is worked out in one place, shared with the daily run
   // (lib/hedge-daily.ts), so the two cannot disagree.
-  // A tie leaves the dial at the setting logged on the last market day before this one.
-  const last = example ? null : (readHedgeLog(id).find((l) => l.date < marketDay())?.setting ?? null);
-  const reading = await hedgeReading({ id, data, example, closedLongs: closedLongs.closed, closedSpreads: closedSpreads.closed, sim, last });
+  const reading = await hedgeReading({ id, data, example, closedLongs: closedLongs.closed, closedSpreads: closedSpreads.closed, sim });
   const { desk, vix, vxn, vix3m, total, manualHigh, manualVx, recordedHigh, high, drawdown, vxFront, vxNext, curveFrom, dial, live, setting } = reading;
   const { lots, spend, closedCounted, zone, exposure, flags, cover, budget, plan, jumped, waits, toSell, toRoll, bookCost, bookValue } = reading;
   const sensaConnected = !example && sensaAuthStatus().connected;
@@ -516,13 +512,13 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               ))}
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              The dial sits at the highest setting that at least two numbers reach, so one bad reading never moves it. Two against two is a tie, and leaves it at the last logged setting. {`${dial.agree} of ${dial.read} read ${SETTING_LABEL[live ?? setting]} or worse.`}{" "}The playbook sets it on Friday&apos;s close; this is the reading as of the last refresh.
+              The dial sits at the highest setting that at least two numbers reach, so one bad reading never moves it: {`${dial.agree} of ${dial.read} read ${SETTING_LABEL[live ?? setting]} or worse.`}{" "}The playbook sets it on Friday&apos;s close; this is the reading as of the last refresh.
             </p>
             {dial.gap != null && (
               <p className={`mt-1.5 text-[11px] leading-relaxed ${dial.techOnly ? "text-amber-300" : "text-muted"}`}>
                 VXN − VIX gap {dial.gap.toFixed(1)}.{" "}
                 {dial.techOnly
-                  ? "Over 8, so the fear is in tech: insurance goes 60% to QQQ and 40% to SMH, and VIX hedges are left off."
+                  ? "Over 8, so the fear is in tech: insurance goes 60% to SMH and 40% to QQQ, and VIX hedges are left off."
                   : "Not over 8 (4–6 is normal): insurance is split evenly between QQQ and SMH."}
               </p>
             )}
@@ -593,7 +589,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               </div>
               {closedCounted.length > 0 && (
                 <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                  The budget and the yearly cap count what hedging has cost, not the premium that passed through: {usd(spend.paidYear)} went into the hedges on this year&apos;s count, carried-over ones included, and{" "}
+                  The budget and the yearly cap count what hedging has cost, not the premium that passed through: {usd(spend.paidYear)} went into hedges this year and{" "}
                   {usd(spend.backYear)} came back from the ones closed. A hedge still open counts at what was paid, since all of it is at risk; the closed ones count at
                   what they lost between them. The {closedCounted.length} closed trade{closedCounted.length === 1 ? "" : "s"} counted {closedCounted.length === 1 ? "is" : "are"} listed under{" "}
                   <Link href={deskHref("hedges", sim)} scroll={false} className="underline">
@@ -826,7 +822,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
             )}
             {exposure.ceiling != null && (
               <Row
-                k={`Ceiling${sim ? ` (simulating ${SETTING_LABEL[sim]})` : setting ? ` (${SETTING_LABEL[setting]})` : ""}`}
+                k={`Ceiling${sim ? ` (simulating ${SETTING_LABEL[sim]})` : zone ? ` (VXN ${zone.range.toLowerCase()}, ${zone.name})` : ""}`}
                 v={
                   <>
                     {usd(exposure.ceiling * total)} <span className="text-muted">({pct(exposure.ceiling)})</span>
@@ -1138,7 +1134,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
               </div>
             </div>
             <ul className="mt-2 list-disc space-y-1 pl-4">
-              <li>The yearly cap is a hard stop. When it is spent there is no more buying until January. A hedge still open then carries into the new year at its cost.</li>
+              <li>The yearly cap is a hard stop. When it is spent there is no more buying until January.</li>
               <li>Spend most when it is cheap. The same 90-day put costs nearly twice as much in Stressed as in Calm.</li>
               <li>Every position is a bought put or a spread, so the most the hedge book can lose is the premium paid, and that is kept to 3% of the account.</li>
               <li>Half of every win goes back into the next round. Half goes to cash.</li>
@@ -1187,7 +1183,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                       VXN {z.range.toLowerCase()} · {z.name}
                     </span>
                     <span className="shrink-0">
-                      <span className={`font-semibold ${SETTING_TONE[z.setting].text}`}>{SETTING_LABEL[z.setting]}</span>
+                      <span className={`font-semibold ${SETTING_TONE[z.setting].text}`}>{SETTING_LABEL[z.setting]}</span> · ceiling {pct(z.ceiling)}
                     </span>
                   </div>
                   <div className="text-[11px]">Cash sheet: {z.cash}.</div>
@@ -1195,9 +1191,6 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
                 </div>
               ))}
             </div>
-            <p className="mt-2">
-              Ceiling on real exposure, by the dial: {SETTINGS.map((k) => `${SETTING_LABEL[k]} ${pct(CEILING[k])}`).join(", ")}.
-            </p>
             <ul className="mt-2 list-disc space-y-1 pl-4">
               {WHEEL_RULES.map((r) => (
                 <li key={r}>{r}</li>
@@ -1232,7 +1225,7 @@ export default async function HedgePage({ searchParams }: { searchParams: Promis
         )}
 
         <p className="mt-4 px-1 text-[11px] leading-relaxed text-muted">
-          Rules from the client playbook &ldquo;How We Protect the Portfolio&rdquo; (Nov 10, 2026) and its author&apos;s Hedge Desk rules of Dec 30, 2026, adapted from Hari P. Krishnan&apos;s The Second Leg Down. Not investment advice. Prices here are estimates until your broker quotes them, and this page places no trades.
+          Rules from the client playbook &ldquo;How We Protect the Portfolio&rdquo; (Nov 10, 2026), adapted from Hari P. Krishnan&apos;s The Second Leg Down. Not investment advice. Prices here are estimates until your broker quotes them, and this page places no trades.
         </p>
       </ShowAmounts>
     </main>
